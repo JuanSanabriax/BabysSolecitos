@@ -1,0 +1,227 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Pillar 3: Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'juan.sanabria@uees.edu.ec';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Pillar 2: Validation Blueprints ---
+    function isValidSocialList(links) {
+      return links is list && links.size() <= 10 && (
+        links.size() == 0 || (
+          links[0] is map &&
+          links[0].keys().hasAll(['id', 'platform', 'label', 'url']) &&
+          links[0].keys().hasOnly(['id', 'platform', 'label', 'url']) &&
+          links[0].id is string && links[0].id.size() >= 1 && links[0].id.size() <= 64 &&
+          links[0].platform in ['instagram', 'tiktok', 'facebook', 'youtube', 'web'] &&
+          links[0].label is string && links[0].label.size() >= 1 && links[0].label.size() <= 40 &&
+          links[0].url is string && links[0].url.size() >= 8 && links[0].url.size() <= 300 &&
+          links[0].url.matches('^https?://.*')
+        )
+      );
+    }
+
+    function isValidStorePublic(data) {
+      return data.keys().hasAll([
+        'storeName',
+        'heroHeadline',
+        'heroSubheadline',
+        'editorialQuote',
+        'whatsappNumber',
+        'welcomeDiscountPercent',
+        'promoBanner',
+        'socialLinks',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'storeName',
+        'heroHeadline',
+        'heroSubheadline',
+        'editorialQuote',
+        'whatsappNumber',
+        'welcomeDiscountPercent',
+        'promoBanner',
+        'socialLinks',
+        'updatedAt'
+      ]) &&
+      data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80 &&
+      data.heroHeadline is string && data.heroHeadline.size() >= 1 && data.heroHeadline.size() <= 240 &&
+      data.heroSubheadline is string && data.heroSubheadline.size() <= 400 &&
+      data.editorialQuote is string && data.editorialQuote.size() <= 400 &&
+      data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 24 &&
+      data.whatsappNumber.matches('^[0-9+\\-\\s]{7,24}$') &&
+      data.welcomeDiscountPercent is number && data.welcomeDiscountPercent >= 0 && data.welcomeDiscountPercent <= 90 &&
+      data.promoBanner is string && data.promoBanner.size() <= 200 &&
+      isValidSocialList(data.socialLinks) &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidAdminSecurity(data) {
+      return data.keys().hasAll(['adminPin', 'seeded', 'updatedAt']) &&
+      data.keys().hasOnly(['adminPin', 'seeded', 'updatedAt']) &&
+      data.adminPin is string && data.adminPin.size() >= 4 && data.adminPin.size() <= 12 &&
+      data.adminPin.matches('^[0-9]{4,12}$') &&
+      data.seeded is bool &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidProduct(data, docId) {
+      return data.keys().hasAll([
+        'id',
+        'name',
+        'collectionId',
+        'gender',
+        'price',
+        'description',
+        'imageUrl',
+        'sizes',
+        'fabricDetail',
+        'garmentType',
+        'garmentColor',
+        'garmentPattern',
+        'sortOrder',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'name',
+        'collectionId',
+        'gender',
+        'price',
+        'description',
+        'imageUrl',
+        'sizes',
+        'fabricDetail',
+        'garmentType',
+        'garmentColor',
+        'garmentPattern',
+        'sortOrder',
+        'updatedAt'
+      ]) &&
+      data.id == docId &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+      data.collectionId in ['rayito-de-sol', 'algodon-puro', 'dulce-arruyo', 'bosque-tierno'] &&
+      data.gender in ['nina', 'nino', 'unisex'] &&
+      data.price is number && data.price > 0 && data.price <= 10000 &&
+      data.description is string && data.description.size() >= 8 && data.description.size() <= 600 &&
+      data.imageUrl is string && data.imageUrl.size() <= 450000 &&
+      data.sizes is list && data.sizes.size() >= 1 && data.sizes.size() <= 5 &&
+      data.sizes.hasOnly(['0-3M', '3-6M', '6-12M', '12-18M', '18-24M']) &&
+      data.fabricDetail is string && data.fabricDetail.size() >= 1 && data.fabricDetail.size() <= 120 &&
+      data.garmentType in ['enterito', 'vestido', 'conjunto', 'abrigo', 'pijama'] &&
+      data.garmentColor is string && data.garmentColor.size() == 7 &&
+      data.garmentColor.matches('^#[0-9a-fA-F]{6}$') &&
+      data.garmentPattern in ['liso', 'rayas', 'lunares', 'flores'] &&
+      data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+      data.updatedAt == request.time;
+    }
+
+    // --- Connection Check Document ---
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // --- Public Storefront Config (no secrets/PII) ---
+    match /store/public {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAdmin() && isValidStorePublic(incoming());
+      allow update: if isAdmin() && isValidStorePublic(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeName',
+          'heroHeadline',
+          'heroSubheadline',
+          'editorialQuote',
+          'whatsappNumber',
+          'welcomeDiscountPercent',
+          'promoBanner',
+          'socialLinks',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Private Admin Security Config ---
+    match /adminSettings/security {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create: if isAdmin() && isValidAdminSecurity(incoming());
+      allow update: if isAdmin() && isValidAdminSecurity(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['adminPin', 'seeded', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Store Catalog Products ---
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if resource.data.sortOrder >= 0;
+      allow create: if isValidId(productId) && isAdmin() && isValidProduct(incoming(), productId);
+      allow update: if isValidId(productId) && isAdmin() && isValidProduct(incoming(), productId) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'collectionId',
+          'gender',
+          'price',
+          'description',
+          'imageUrl',
+          'sizes',
+          'fabricDetail',
+          'garmentType',
+          'garmentColor',
+          'garmentPattern',
+          'sortOrder',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // --- Authorized Admins Registry (Bootstrapped Admin Only) ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
+      allow list: if false;
+      allow create, update: if isValidId(adminUid) && isBootstrappedAdmin() &&
+        incoming().keys().hasAll(['email', 'createdAt']) &&
+        incoming().keys().hasOnly(['email', 'createdAt']) &&
+        incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 160 &&
+        incoming().createdAt == request.time;
+      allow delete: if isValidId(adminUid) && isBootstrappedAdmin();
+    }
+  }
+}

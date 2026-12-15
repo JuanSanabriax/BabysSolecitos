@@ -1,0 +1,8 @@
+{
+  "name": "Babysolecito",
+  "description": "Boutique editorial de ropa orgánica suave para recién nacidos y bebés, con catálogo interactivo y atención por WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

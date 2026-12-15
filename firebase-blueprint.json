@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "StorePublicConfig": {
+      "title": "StorePublicConfig",
+      "description": "Configuración pública visible de la boutique Babysolecito.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nombre comercial de la tienda."
+        },
+        "heroHeadline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Titular principal de portada."
+        },
+        "heroSubheadline": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Subtítulo emotivo de portada."
+        },
+        "editorialQuote": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Cita editorial de marca."
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]{7,24}$",
+          "description": "Número de WhatsApp comercial para enlaces wa.me (oculto en UI pública)."
+        },
+        "welcomeDiscountPercent": {
+          "type": "number",
+          "description": "Porcentaje de descuento global activo (0 a 90)."
+        },
+        "promoBanner": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Texto opcional de promoción en portada."
+        },
+        "socialLinks": {
+          "type": "array",
+          "description": "Lista acotada (máx 10) de redes sociales configuradas por el administrador."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de última actualización del servidor."
+        }
+      },
+      "required": [
+        "storeName",
+        "heroHeadline",
+        "heroSubheadline",
+        "editorialQuote",
+        "whatsappNumber",
+        "welcomeDiscountPercent",
+        "promoBanner",
+        "socialLinks",
+        "updatedAt"
+      ]
+    },
+    "AdminSecurityConfig": {
+      "title": "AdminSecurityConfig",
+      "description": "Configuración privada del dueño (PIN del estudio y bandera de sembrado inicial).",
+      "type": "object",
+      "properties": {
+        "adminPin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[0-9]{4,12}$",
+          "description": "PIN numérico del estudio privado."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Indica si el catálogo inicial ya fue publicado."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo del servidor."
+        }
+      },
+      "required": ["adminPin", "seeded", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Prenda individual publicada en el catálogo Babysolecito.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único de la prenda."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nombre de la prenda."
+        },
+        "collectionId": {
+          "type": "string",
+          "enum": ["rayito-de-sol", "algodon-puro", "dulce-arruyo", "bosque-tierno"],
+          "description": "Colección editorial."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["nina", "nino", "unisex"],
+          "description": "Sección niño, niña o unisex."
+        },
+        "price": {
+          "type": "number",
+          "description": "Precio en USD mayor a 0."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 600,
+          "description": "Descripción editorial de la prenda."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 450000,
+          "description": "Ruta local o Data URL comprimida de la prenda."
+        },
+        "sizes": {
+          "type": "array",
+          "description": "Tallas disponibles (1 a 5 tallas válidas)."
+        },
+        "fabricDetail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Detalle de tela."
+        },
+        "garmentType": {
+          "type": "string",
+          "enum": ["enterito", "vestido", "conjunto", "abrigo", "pijama"],
+          "description": "Categoría del modelo."
+        },
+        "garmentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Color hexadecimal de la prenda."
+        },
+        "garmentPattern": {
+          "type": "string",
+          "enum": ["liso", "rayas", "lunares", "flores"],
+          "description": "Tipo de estampado."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Orden de aparición en el catálogo."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo del servidor."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "collectionId",
+        "gender",
+        "price",
+        "description",
+        "imageUrl",
+        "sizes",
+        "fabricDetail",
+        "garmentType",
+        "garmentColor",
+        "garmentPattern",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Documento de administrador autorizado en /admins/{adminUid}.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Correo electrónico verificado del administrador."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de alta del servidor."
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/store/public": {
+      "schema": { "$ref": "#/entities/StorePublicConfig" },
+      "description": "Configuración pública de la tienda sincronizada en vivo con todos los clientes."
+    },
+    "/adminSettings/security": {
+      "schema": { "$ref": "#/entities/AdminSecurityConfig" },
+      "description": "Ajustes privados de seguridad y estado de publicación inicial del administrador."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo individual de prendas de Babysolecito."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Registro de administradores autorizados."
+    }
+  }
+}
