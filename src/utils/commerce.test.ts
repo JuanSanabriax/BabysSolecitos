@@ -108,9 +108,8 @@ test('pricing discount badge, color names, and WhatsApp order/invoice formatters
   assert.equal(inferColorName('#FFFFFF', 'Blanco Nube'), 'Blanco Nube');
 
   const colorChoices = getProductColorChoices(DEFAULT_PRODUCTS[0]);
-  assert.equal(colorChoices.length, 3);
+  assert.equal(colorChoices.length, 1);
   assert.equal(colorChoices[0].isOriginal, true);
-  assert.equal(colorChoices[1].isOriginal, false);
 
   const originalVisual = computeGarmentColorVisual(
     colorChoices[0].hex,
@@ -122,7 +121,7 @@ test('pricing discount badge, color names, and WhatsApp order/invoice formatters
 
   const shiftedVisual = computeGarmentColorVisual(
     colorChoices[0].hex,
-    colorChoices[1].hex,
+    '#D69EA5',
     false
   );
   assert.equal(shiftedVisual.isShifted, true);
@@ -137,15 +136,15 @@ test('pricing discount badge, color names, and WhatsApp order/invoice formatters
         productId: DEFAULT_PRODUCTS[0].id,
         size: '3-6M',
         quantity: 1,
-        colorName: colorChoices[1].name,
-        colorHex: colorChoices[1].hex,
+        colorName: colorChoices[0].name,
+        colorHex: colorChoices[0].hex,
       },
     ],
     DEFAULT_PRODUCTS,
     0
   );
-  assert.equal(coloredCart.lineItems[0].colorName, colorChoices[1].name);
-  assert.equal(coloredCart.lineItems[0].colorHex, colorChoices[1].hex);
+  assert.equal(coloredCart.lineItems[0].colorName, colorChoices[0].name);
+  assert.equal(coloredCart.lineItems[0].colorHex, colorChoices[0].hex);
 
   const target = DEFAULT_PRODUCTS[0];
   const summary = calculateCartTotals(

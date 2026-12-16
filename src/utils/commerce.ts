@@ -130,43 +130,7 @@ export function getProductColorChoices(product: Product): ProductColorChoice[] {
   const primaryHex = normalizeHexColor(product.garmentColor, '#F5EFE2');
   const primaryName = inferColorName(primaryHex, product.colorName);
 
-  const candidatePool: Array<{ name: string; hex: string }> =
-    product.gender === 'nina'
-      ? [
-          { name: 'Crema', hex: '#F5EFE2' },
-          { name: 'Palo de Rosa', hex: '#D69EA5' },
-          { name: 'Miel', hex: '#CBB195' },
-          { name: 'Salvia', hex: '#9EAE9D' },
-        ]
-      : product.gender === 'nino'
-        ? [
-            { name: 'Crema', hex: '#F5EFE2' },
-            { name: 'Celeste', hex: '#B0CADE' },
-            { name: 'Salvia', hex: '#9EAE9D' },
-            { name: 'Miel', hex: '#CBB195' },
-          ]
-        : [
-            { name: 'Crema', hex: '#F5EFE2' },
-            { name: 'Miel', hex: '#CBB195' },
-            { name: 'Salvia', hex: '#9EAE9D' },
-            { name: 'Celeste', hex: '#B0CADE' },
-          ];
-
-  const choices: ProductColorChoice[] = [
-    { name: primaryName, hex: primaryHex, isOriginal: true },
-  ];
-
-  for (const cand of candidatePool) {
-    if (choices.length >= 3) break;
-    if (
-      cand.name.toLowerCase() !== primaryName.toLowerCase() &&
-      cand.hex.toUpperCase() !== primaryHex.toUpperCase()
-    ) {
-      choices.push({ ...cand, isOriginal: false });
-    }
-  }
-
-  return choices;
+  return [{ name: primaryName, hex: primaryHex, isOriginal: true }];
 }
 
 export function computeGarmentColorVisual(

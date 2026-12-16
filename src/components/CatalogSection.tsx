@@ -55,7 +55,6 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
     'todas'
   );
   const [onlyDiscounted, setOnlyDiscounted] = useState(false);
-  const [cardColorIdxMap, setCardColorIdxMap] = useState<Record<string, number>>({});
 
   const activeFilterCount =
     (genderFilter !== 'todos' ? 1 : 0) +
@@ -465,15 +464,14 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
             const isFav = favoriteIds.includes(product.id);
             const pricing = getEffectivePricing(product);
             const colorChoices = getProductColorChoices(product);
-            const activeColorIdx = cardColorIdxMap[product.id] ?? 0;
-            const activeColor = colorChoices[activeColorIdx] ?? colorChoices[0];
-            const baseHex = colorChoices[0]?.hex ?? '#F5EFE2';
+            const activeColor = colorChoices[0];
+            const baseHex = activeColor?.hex ?? '#F5EFE2';
 
             return (
               <article
                 key={product.id}
                 data-testid={`product-card-${product.id}`}
-                onClick={() => onSelectProduct(product, activeColorIdx)}
+                onClick={() => onSelectProduct(product, 0)}
                 className="group cursor-pointer flex flex-col"
               >
                 {/* Uniform 3:4 Image Frame */}
@@ -537,35 +535,14 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
                     )}
                   </div>
 
-                  {/* Interactive Color Swatch Buttons */}
+                  {/* Single Color Indicator */}
                   <div className="flex items-center gap-2 pt-1">
-                    <div className="flex items-center gap-1.5">
-                      {colorChoices.map((choice, cIdx) => {
-                        const isSelected = cIdx === activeColorIdx;
-                        return (
-                          <button
-                            key={choice.name}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCardColorIdxMap((prev) => ({
-                                ...prev,
-                                [product.id]: cIdx,
-                              }));
-                            }}
-                            data-testid={`card-swatch-${product.id}-${cIdx}`}
-                            aria-label={`Ver ${product.name} en color ${choice.name}`}
-                            aria-pressed={isSelected}
-                            className={`w-4 h-4 rounded-full transition-all cursor-pointer ${
-                              isSelected
-                                ? 'ring-1 ring-offset-2 ring-[#3B2D26] scale-105 border border-[#3B2D26]/30'
-                                : 'border border-[#3B2D26]/20 hover:scale-110'
-                            }`}
-                            style={{ backgroundColor: choice.hex }}
-                          />
-                        );
-                      })}
-                    </div>
+                    <span
+                      data-testid={`card-swatch-${product.id}-0`}
+                      aria-hidden="true"
+                      className="inline-block w-3.5 h-3.5 rounded-full border border-[#3B2D26]/25 shrink-0"
+                      style={{ backgroundColor: activeColor.hex }}
+                    />
                     <span className="text-[11px] text-[#766257] truncate">
                       {activeColor.name}
                     </span>

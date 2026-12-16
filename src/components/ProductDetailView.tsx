@@ -68,7 +68,6 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     '0-3M';
 
   const [selectedSize, setSelectedSize] = useState<BabySize>(firstAvailableSize);
-  const [selectedColorIdx, setSelectedColorIdx] = useState(initialColorIdx);
   const [gallerySlide, setGallerySlide] = useState(0);
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
@@ -81,14 +80,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         product.sizes[0] ??
         '0-3M'
     );
-    setSelectedColorIdx(initialColorIdx);
     setGallerySlide(0);
     setJustAdded(false);
   }, [product, initialColorIdx]);
 
   const colorChoices = getProductColorChoices(product);
-  const activeColor = colorChoices[selectedColorIdx] ?? colorChoices[0];
-  const baseHex = colorChoices[0]?.hex ?? '#F5EFE2';
+  const activeColor = colorChoices[0];
+  const baseHex = activeColor?.hex ?? '#F5EFE2';
 
   const pricing = getEffectivePricing(product);
   const activeStock = getSizeStock(product, selectedSize);
@@ -234,42 +232,21 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               </p>
             </div>
 
-            {/* Color Selector with Name + 36px Swatches */}
-            <div className="space-y-3 pt-3 border-t border-[#3B2D26]/10">
+            {/* Color Único Disponible */}
+            <div className="space-y-2.5 pt-3 border-t border-[#3B2D26]/10">
               <p className="text-sm text-[#3B2D26]" data-testid="pdp-active-color-label">
                 Color: <strong className="font-medium">{activeColor.name}</strong>
               </p>
-              <div className="flex items-start gap-5">
-                {colorChoices.map((choice, idx) => {
-                  const selected = idx === selectedColorIdx;
-                  return (
-                    <button
-                      key={choice.name}
-                      type="button"
-                      onClick={() => setSelectedColorIdx(idx)}
-                      data-testid={`pdp-color-swatch-${idx}`}
-                      aria-label={`Seleccionar color ${choice.name}`}
-                      aria-pressed={selected}
-                      className="flex flex-col items-center gap-1.5 cursor-pointer group"
-                    >
-                      <span
-                        className={`w-9 h-9 rounded-full border transition-all duration-200 ${
-                          selected
-                            ? 'ring-2 ring-offset-2 ring-[#3B2D26] border-[#3B2D26]/30 scale-105'
-                            : 'border-[#3B2D26]/25 group-hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: choice.hex }}
-                      />
-                      <span
-                        className={`text-[11px] transition-colors ${
-                          selected ? 'font-semibold text-[#3B2D26]' : 'text-[#766257]'
-                        }`}
-                      >
-                        {choice.name}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="inline-flex items-center gap-2.5">
+                <span
+                  data-testid="pdp-color-swatch-0"
+                  aria-hidden="true"
+                  className="w-8 h-8 rounded-full ring-2 ring-offset-2 ring-[#3B2D26] border border-[#3B2D26]/25"
+                  style={{ backgroundColor: activeColor.hex }}
+                />
+                <span className="text-xs font-medium text-[#5D4C42]">
+                  {activeColor.name}
+                </span>
               </div>
             </div>
 
