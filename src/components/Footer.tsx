@@ -6,6 +6,7 @@ import { buildWhatsAppUrl } from '../utils/commerce';
 interface FooterProps {
   storeName: string;
   whatsappNumber: string;
+  editorialQuote?: string;
   socialLinks: SocialLink[];
   onSecretTrigger: () => void;
 }
@@ -47,6 +48,7 @@ const SocialPlatformIcon: React.FC<{ platform: SocialPlatform }> = ({ platform }
 export const Footer: React.FC<FooterProps> = ({
   storeName,
   whatsappNumber,
+  editorialQuote,
   socialLinks,
   onSecretTrigger,
 }) => {
@@ -79,7 +81,10 @@ export const Footer: React.FC<FooterProps> = ({
           <span aria-hidden="true" className="hidden sm:inline">
             ·
           </span>
-          <span>Algodón orgánico certificado para sus primeros abrazos</span>
+          <span>
+            {editorialQuote?.trim() ||
+              'Algodón orgánico certificado para sus primeros abrazos'}
+          </span>
         </div>
 
         {/* Icon-Only Social & WhatsApp Links + 100% hidden copyright admin trigger (NO visible lock/admin button) */}

@@ -19,6 +19,8 @@ export interface LineItemDetail {
   size: BabySize;
   quantity: number;
   lineTotal: number;
+  colorName: string;
+  colorHex: string;
 }
 
 export interface CartSummary {
@@ -75,6 +77,167 @@ export function inferColorName(hexColor: string, explicitName?: string): string 
     }
   }
   return bestName;
+}
+
+export interface ProductColorChoice {
+  name: string;
+  hex: string;
+  isOriginal: boolean;
+}
+
+export interface GarmentColorVisual {
+  isShifted: boolean;
+  filter: string;
+  tintHex: string;
+  tintOpacity: number;
+  blendMode: 'normal' | 'color' | 'soft-light' | 'multiply';
+}
+
+function hexToHsl(hex: string): { h: number; s: number; l: number } {
+  const clean = normalizeHexColor(hex, '#F5EFE2').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+
+  if (max === min) {
+    return { h: 0, s: 0, l: Math.round(l * 100) };
+  }
+
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) {
+    h = (g - b) / d + (g < b ? 6 : 0);
+  } else if (max === g) {
+    h = (b - r) / d + 2;
+  } else {
+    h = (r - g) / d + 4;
+  }
+  h /= 6;
+
+  return {
+    h: Math.round(h * 360),
+    s: Math.round(s * 100),
+    l: Math.round(l * 100),
+  };
+}
+
+export function getProductColorChoices(product: Product): ProductColorChoice[] {
+  const primaryHex = normalizeHexColor(product.garmentColor, '#F5EFE2');
+  const primaryName = inferColorName(primaryHex, product.colorName);
+
+  const candidatePool: Array<{ name: string; hex: string }> =
+    product.gender === 'nina'
+      ? [
+          { name: 'Crema', hex: '#F5EFE2' },
+          { name: 'Palo de Rosa', hex: '#D69EA5' },
+          { name: 'Miel', hex: '#CBB195' },
+          { name: 'Salvia', hex: '#9EAE9D' },
+        ]
+      : product.gender === 'nino'
+        ? [
+            { name: 'Crema', hex: '#F5EFE2' },
+            { name: 'Celeste', hex: '#B0CADE' },
+            { name: 'Salvia', hex: '#9EAE9D' },
+            { name: 'Miel', hex: '#CBB195' },
+          ]
+        : [
+            { name: 'Crema', hex: '#F5EFE2' },
+            { name: 'Miel', hex: '#CBB195' },
+            { name: 'Salvia', hex: '#9EAE9D' },
+            { name: 'Celeste', hex: '#B0CADE' },
+          ];
+
+  const choices: ProductColorChoice[] = [
+    { name: primaryName, hex: primaryHex, isOriginal: true },
+  ];
+
+  for (const cand of candidatePool) {
+    if (choices.length >= 3) break;
+    if (
+      cand.name.toLowerCase() !== primaryName.toLowerCase() &&
+      cand.hex.toUpperCase() !== primaryHex.toUpperCase()
+    ) {
+      choices.push({ ...cand, isOriginal: false });
+    }
+  }
+
+  return choices;
+}
+
+export function computeGarmentColorVisual(
+  fromHex: string,
+  toHex: string,
+  isOriginal: boolean
+): GarmentColorVisual {
+  const normalizedFrom = normalizeHexColor(fromHex, '#F5EFE2');
+  const normalizedTo = normalizeHexColor(toHex, '#F5EFE2');
+
+  if (isOriginal || normalizedFrom === normalizedTo) {
+    return {
+      isShifted: false,
+      filter: 'none',
+      tintHex: normalizedTo,
+      tintOpacity: 0,
+      blendMode: 'normal',
+    };
+  }
+
+  const from = hexToHsl(normalizedFrom);
+  const to = hexToHsl(normalizedTo);
+  const deltaHue = ((to.h - from.h + 540) % 360) - 180;
+
+  // Light neutral shade (Crema, Marfil, Blanco): in HSL near-white creams have high L (>= 86) even with S ~ 40-50
+  if (to.l >= 86 || (to.s < 22 && to.l >= 78)) {
+    return {
+      isShifted: true,
+      filter: 'grayscale(1) contrast(0.84) brightness(1.76) sepia(0.14)',
+      tintHex: normalizedTo,
+      tintOpacity: 0.24,
+      blendMode: 'soft-light',
+    };
+  }
+
+  // Deep / dark shade (Azul Marino, Carbón, Cacao)
+  if (to.l <= 34) {
+    return {
+      isShifted: true,
+      filter: `hue-rotate(${Math.round(deltaHue)}deg) saturate(0.74) brightness(0.78) contrast(1.06)`,
+      tintHex: normalizedTo,
+      tintOpacity: 0.48,
+      blendMode: 'multiply',
+    };
+  }
+
+  // Neutral original being tinted into a pastel/warm shade
+  if (from.s < 18) {
+    return {
+      isShifted: true,
+      filter: 'brightness(0.98) contrast(1.02)',
+      tintHex: normalizedTo,
+      tintOpacity: 0.56,
+      blendMode: 'multiply',
+    };
+  }
+
+  const satRatio = Math.min(1.22, Math.max(0.55, to.s / Math.max(from.s, 22)));
+  const isLiftingToPastel = to.l >= 65 && from.l < 58;
+  const lightRatio = isLiftingToPastel
+    ? Math.min(1.48, Math.max(1.22, (to.l / Math.max(from.l, 38)) * 0.98))
+    : Math.min(1.28, Math.max(0.9, to.l / Math.max(from.l, 38)));
+  const contrastAdj = isLiftingToPastel ? ' contrast(0.90)' : '';
+
+  return {
+    isShifted: true,
+    filter: `hue-rotate(${Math.round(deltaHue)}deg) saturate(${satRatio.toFixed(2)}) brightness(${lightRatio.toFixed(2)})${contrastAdj}`,
+    tintHex: normalizedTo,
+    tintOpacity: 0.46,
+    blendMode: 'color',
+  };
 }
 
 export function getEffectivePricing(product: Product): {
@@ -139,11 +302,20 @@ export function calculateCartTotals(
     const product = productMap.get(item.productId);
     if (!product) continue;
     const lineTotal = Math.round(product.price * item.quantity * 100) / 100;
+    const fallbackHex = normalizeHexColor(product.garmentColor, '#F5EFE2');
+    const colorHex = item.colorHex
+      ? normalizeHexColor(item.colorHex, fallbackHex)
+      : fallbackHex;
+    const colorName =
+      item.colorName?.trim() || inferColorName(colorHex, product.colorName);
+
     lineItems.push({
       product,
       size: item.size,
       quantity: item.quantity,
       lineTotal,
+      colorName,
+      colorHex,
     });
   }
 
@@ -248,6 +420,9 @@ export function buildWhatsAppInvoiceMessage(
     `• Dirección: ${order.address}`,
     order.reference ? `• Referencia: ${order.reference}` : '',
     `• Método de pago: ${paymentLabels[order.paymentMethod]}`,
+    order.paymentMethod === 'transferencia' && order.transferReceiptUrl
+      ? '• Comprobante de transferencia: Adjuntado en la orden (envío captura por este chat)'
+      : '',
     '',
     '*Detalle de prendas:*',
   ];
@@ -274,7 +449,7 @@ export function buildWhatsAppInvoiceMessage(
   }
 
   lines.push('');
-  lines.push('¡Quedo atenta para confirmar el despacho! 🤍');
+  lines.push('¡Quedo atenta para agendar, despachar y recibir mi pedido! 🤍');
 
   return lines.filter((line) => line !== '').join('\n');
 }

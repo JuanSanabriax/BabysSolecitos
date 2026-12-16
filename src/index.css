@@ -32,6 +32,13 @@
   font-family: 'Cormorant Garamond', Georgia, serif;
 }
 
+.font-price-editorial {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+  letter-spacing: -0.015em;
+}
+
 .font-mono-tabular {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;

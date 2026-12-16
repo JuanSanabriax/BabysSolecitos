@@ -5,9 +5,11 @@ import {
   buildWhatsAppOrderMessage,
   buildWhatsAppUrl,
   calculateCartTotals,
+  computeGarmentColorVisual,
   deductInventoryForOrder,
   generateOrderNumber,
   getEffectivePricing,
+  getProductColorChoices,
   getSizeStock,
   inferColorName,
   normalizeHexColor,
@@ -105,6 +107,46 @@ test('pricing discount badge, color names, and WhatsApp order/invoice formatters
   assert.equal(inferColorName('#CBB195'), 'Miel');
   assert.equal(inferColorName('#FFFFFF', 'Blanco Nube'), 'Blanco Nube');
 
+  const colorChoices = getProductColorChoices(DEFAULT_PRODUCTS[0]);
+  assert.equal(colorChoices.length, 3);
+  assert.equal(colorChoices[0].isOriginal, true);
+  assert.equal(colorChoices[1].isOriginal, false);
+
+  const originalVisual = computeGarmentColorVisual(
+    colorChoices[0].hex,
+    colorChoices[0].hex,
+    true
+  );
+  assert.equal(originalVisual.isShifted, false);
+  assert.equal(originalVisual.filter, 'none');
+
+  const shiftedVisual = computeGarmentColorVisual(
+    colorChoices[0].hex,
+    colorChoices[1].hex,
+    false
+  );
+  assert.equal(shiftedVisual.isShifted, true);
+  assert.ok(shiftedVisual.tintOpacity > 0);
+  const cremaVisual = computeGarmentColorVisual('#C83B3F', '#F5EFE2', false);
+  assert.match(cremaVisual.filter, /^grayscale\(1\)/);
+  assert.doesNotMatch(cremaVisual.filter, /hue-rotate/);
+
+  const coloredCart = calculateCartTotals(
+    [
+      {
+        productId: DEFAULT_PRODUCTS[0].id,
+        size: '3-6M',
+        quantity: 1,
+        colorName: colorChoices[1].name,
+        colorHex: colorChoices[1].hex,
+      },
+    ],
+    DEFAULT_PRODUCTS,
+    0
+  );
+  assert.equal(coloredCart.lineItems[0].colorName, colorChoices[1].name);
+  assert.equal(coloredCart.lineItems[0].colorHex, colorChoices[1].hex);
+
   const target = DEFAULT_PRODUCTS[0];
   const summary = calculateCartTotals(
     [{ productId: target.id, size: '3-6M', quantity: 1 }],
@@ -164,10 +206,18 @@ test('pricing discount badge, color names, and WhatsApp order/invoice formatters
     createdAt: '2026-12-15T12:00:00Z',
     updatedAt: '2026-12-15T12:00:00Z',
   };
-  const invoiceMsg = buildWhatsAppInvoiceMessage(order, 'Babysolecito');
-  assert.match(invoiceMsg, new RegExp(orderNo));
-  assert.match(invoiceMsg, /0912345678001/);
-  assert.match(invoiceMsg, /\$21\.50/);
+  const invoiceMsgWithReceipt = buildWhatsAppInvoiceMessage(
+    {
+      ...order,
+      transferReceiptUrl: 'data:image/jpeg;base64,abc123receipt',
+    },
+    'Babysolecito'
+  );
+  assert.match(invoiceMsgWithReceipt, new RegExp(orderNo));
+  assert.match(invoiceMsgWithReceipt, /0912345678001/);
+  assert.match(invoiceMsgWithReceipt, /\$21\.50/);
+  assert.match(invoiceMsgWithReceipt, /Comprobante de transferencia: Adjuntado/);
+  assert.match(invoiceMsgWithReceipt, /agendar, despachar y recibir mi pedido/);
 
   const finalConsumerOrder: OrderInvoice = {
     ...order,

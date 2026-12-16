@@ -231,6 +231,7 @@ service cloud.firestore {
         'reference',
         'giftNote',
         'paymentMethod',
+        'transferReceiptUrl',
         'couponCode',
         'subtotal',
         'discountAmount',
@@ -254,6 +255,7 @@ service cloud.firestore {
         'reference',
         'giftNote',
         'paymentMethod',
+        'transferReceiptUrl',
         'couponCode',
         'subtotal',
         'discountAmount',
@@ -283,6 +285,10 @@ service cloud.firestore {
       data.reference is string && data.reference.size() <= 200 &&
       data.giftNote is string && data.giftNote.size() <= 300 &&
       data.paymentMethod in ['transferencia', 'tarjeta', 'contraentrega'] &&
+      data.transferReceiptUrl is string && (
+        (data.paymentMethod == 'transferencia' && data.transferReceiptUrl.size() >= 10 && data.transferReceiptUrl.size() <= 350000) ||
+        (data.paymentMethod != 'transferencia' && data.transferReceiptUrl.size() <= 350000)
+      ) &&
       data.couponCode is string && data.couponCode.size() <= 24 &&
       data.subtotal is number && data.subtotal > 0 && data.subtotal <= 50000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000 &&
@@ -379,7 +385,27 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().orderNumber == existing().orderNumber &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'billingType',
+          'customerName',
+          'taxId',
+          'email',
+          'phone',
+          'city',
+          'address',
+          'reference',
+          'giftNote',
+          'paymentMethod',
+          'transferReceiptUrl',
+          'couponCode',
+          'subtotal',
+          'discountAmount',
+          'shippingCost',
+          'total',
+          'items',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(orderId) && isAdmin();
     }
 

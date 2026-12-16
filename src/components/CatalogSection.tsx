@@ -11,7 +11,12 @@ import {
   type HeaderCategoryTab,
   type Product,
 } from '../types';
-import { formatCurrency, getEffectivePricing } from '../utils/commerce';
+import {
+  formatCurrency,
+  getEffectivePricing,
+  getProductColorChoices,
+} from '../utils/commerce';
+import { GarmentImagePreview } from './GarmentImagePreview';
 
 interface CatalogSectionProps {
   products: Product[];
@@ -20,7 +25,7 @@ interface CatalogSectionProps {
   favoritesOnly: boolean;
   favoriteIds: string[];
   onToggleFavorite: (productId: string) => void;
-  onSelectProduct: (product: Product) => void;
+  onSelectProduct: (product: Product, initialColorIdx?: number) => void;
   onResetFilters: () => void;
 }
 
@@ -50,6 +55,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
     'todas'
   );
   const [onlyDiscounted, setOnlyDiscounted] = useState(false);
+  const [cardColorIdxMap, setCardColorIdxMap] = useState<Record<string, number>>({});
 
   const activeFilterCount =
     (genderFilter !== 'todos' ? 1 : 0) +
@@ -458,33 +464,30 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
           {filteredProducts.map((product) => {
             const isFav = favoriteIds.includes(product.id);
             const pricing = getEffectivePricing(product);
+            const colorChoices = getProductColorChoices(product);
+            const activeColorIdx = cardColorIdxMap[product.id] ?? 0;
+            const activeColor = colorChoices[activeColorIdx] ?? colorChoices[0];
+            const baseHex = colorChoices[0]?.hex ?? '#F5EFE2';
 
             return (
               <article
                 key={product.id}
                 data-testid={`product-card-${product.id}`}
-                onClick={() => onSelectProduct(product)}
+                onClick={() => onSelectProduct(product, activeColorIdx)}
                 className="group cursor-pointer flex flex-col"
               >
                 {/* Uniform 3:4 Image Frame */}
-                <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#F5EFE6]">
-                  {product.imageUrl ? (
-                    <img
+                <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#F5EFE6] shadow-[0_2px_10px_rgba(30,23,19,0.04)] group-hover:shadow-[0_14px_30px_rgba(30,23,19,0.09)] transition-shadow duration-300">
+                  <div className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
+                    <GarmentImagePreview
                       src={product.imageUrl}
-                      alt={product.name}
+                      alt={`${product.name} · ${activeColor.name}`}
+                      baseHex={baseHex}
+                      selectedHex={activeColor.hex}
+                      isOriginalColor={activeColor.isOriginal}
                       loading="lazy"
-                      className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]"
                     />
-                  ) : (
-                    <div
-                      className="w-full h-full flex items-center justify-center"
-                      style={{ backgroundColor: product.garmentColor || '#F5EFE6' }}
-                    >
-                      <span className="font-editorial text-sm text-[#3B2D26]/70 px-4 text-center">
-                        {product.name}
-                      </span>
-                    </div>
-                  )}
+                  </div>
 
                   {/* Top-Right Heart Icon */}
                   <button
@@ -497,7 +500,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
                     aria-label={
                       isFav ? `Quitar ${product.name} de favoritos` : `Guardar ${product.name} en favoritos`
                     }
-                    className="absolute top-2.5 right-2.5 w-9 h-9 rounded-full bg-white/85 backdrop-blur-sm flex items-center justify-center text-[#3B2D26] hover:bg-white transition-colors shadow-xs cursor-pointer"
+                    className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/88 backdrop-blur-sm flex items-center justify-center text-[#3B2D26] hover:bg-white transition-colors shadow-xs cursor-pointer"
                   >
                     <Heart
                       className={`w-4 h-4 ${isFav ? 'fill-[#A63A2B] text-[#A63A2B]' : ''}`}
@@ -507,41 +510,65 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
 
                   {/* Bottom-Left Dark Discount Tag (only when discounted) */}
                   {pricing.discountPercent > 0 && (
-                    <span className="absolute bottom-2.5 left-2.5 rounded-md bg-[#1C1613]/85 px-2 py-0.5 text-[11px] font-mono-tabular font-semibold text-[#FBF8F3]">
+                    <span className="absolute bottom-3 left-3 rounded-md bg-[#1C1613]/85 px-2 py-0.5 text-xs font-price-editorial font-semibold tracking-wide text-[#FBF8F3]">
                       -{pricing.discountPercent}%
                     </span>
                   )}
                 </div>
 
                 {/* Uniform Metadata Block Below Photo */}
-                <div className="pt-3 space-y-1.5">
-                  <h3 className="text-xs font-medium uppercase tracking-[0.05em] text-[#3B2D26] line-clamp-2 min-h-[2rem] leading-snug">
+                <div className="pt-3.5 space-y-1.5">
+                  <h3 className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.07em] text-[#3B2D26] line-clamp-2 min-h-[2rem] leading-snug group-hover:text-[#7A572A] transition-colors">
                     {product.name}
                   </h3>
 
-                  <div className="flex items-baseline gap-2 font-mono-tabular">
+                  <div className="flex items-baseline gap-2.5">
                     <span
-                      className={`text-sm font-semibold ${
-                        pricing.compareAtPrice ? 'text-[#A63A2B]' : 'text-[#3B2D26]'
+                      className={`font-price-editorial text-[19px] sm:text-[21px] font-semibold leading-none ${
+                        pricing.compareAtPrice ? 'text-[#A63A2B]' : 'text-[#231A16]'
                       }`}
                     >
                       {formatCurrency(pricing.currentPrice)}
                     </span>
                     {pricing.compareAtPrice && (
-                      <span className="text-xs text-[#8C7A70] line-through">
+                      <span className="font-price-editorial text-sm text-[#8C7A70] line-through">
                         {formatCurrency(pricing.compareAtPrice)}
                       </span>
                     )}
                   </div>
 
-                  {/* Color Swatch Dots */}
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    <span
-                      className="w-3 h-3 rounded-full border border-[#3B2D26]/25"
-                      style={{ backgroundColor: product.garmentColor || '#F5EFE2' }}
-                      aria-hidden="true"
-                    />
-                    <span className="w-3 h-3 rounded-full border border-[#3B2D26]/15 bg-[#F5EFE2]" aria-hidden="true" />
+                  {/* Interactive Color Swatch Buttons */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      {colorChoices.map((choice, cIdx) => {
+                        const isSelected = cIdx === activeColorIdx;
+                        return (
+                          <button
+                            key={choice.name}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCardColorIdxMap((prev) => ({
+                                ...prev,
+                                [product.id]: cIdx,
+                              }));
+                            }}
+                            data-testid={`card-swatch-${product.id}-${cIdx}`}
+                            aria-label={`Ver ${product.name} en color ${choice.name}`}
+                            aria-pressed={isSelected}
+                            className={`w-4 h-4 rounded-full transition-all cursor-pointer ${
+                              isSelected
+                                ? 'ring-1 ring-offset-2 ring-[#3B2D26] scale-105 border border-[#3B2D26]/30'
+                                : 'border border-[#3B2D26]/20 hover:scale-110'
+                            }`}
+                            style={{ backgroundColor: choice.hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="text-[11px] text-[#766257] truncate">
+                      {activeColor.name}
+                    </span>
                   </div>
                 </div>
               </article>

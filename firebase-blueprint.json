@@ -301,9 +301,8 @@
         },
         "phone": {
           "type": "string",
-          "minLength": 6,
           "maxLength": 30,
-          "description": "Teléfono WhatsApp del cliente."
+          "description": "Teléfono WhatsApp del cliente (opcional en Consumidor Final, obligatorio con datos)."
         },
         "city": {
           "type": "string",
@@ -331,6 +330,11 @@
           "type": "string",
           "enum": ["transferencia", "tarjeta", "contraentrega"],
           "description": "Método de pago seleccionado."
+        },
+        "transferReceiptUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Captura comprimida del comprobante de transferencia bancaria."
         },
         "couponCode": {
           "type": "string",
@@ -382,6 +386,7 @@
         "reference",
         "giftNote",
         "paymentMethod",
+        "transferReceiptUrl",
         "couponCode",
         "subtotal",
         "discountAmount",

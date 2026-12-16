@@ -17,17 +17,23 @@ import {
 import {
   formatCurrency,
   getEffectivePricing,
+  getProductColorChoices,
   getSizeStock,
-  inferColorName,
 } from '../utils/commerce';
+import { GarmentImagePreview } from './GarmentImagePreview';
 
 interface ProductDetailViewProps {
   product: Product;
+  initialColorIdx?: number;
   config: StoreConfig;
   isFavorite: boolean;
   onToggleFavorite: (productId: string) => void;
   onBack: () => void;
-  onAddToCart: (product: Product, size: BabySize) => void;
+  onAddToCart: (
+    product: Product,
+    size: BabySize,
+    color?: { name: string; hex: string }
+  ) => void;
   onOpenCart: () => void;
 }
 
@@ -48,6 +54,7 @@ const SIZE_GUIDE_ROWS: Array<{
 
 export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   product,
+  initialColorIdx = 0,
   config,
   isFavorite,
   onToggleFavorite,
@@ -61,7 +68,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     '0-3M';
 
   const [selectedSize, setSelectedSize] = useState<BabySize>(firstAvailableSize);
-  const [selectedColorIdx, setSelectedColorIdx] = useState(0);
+  const [selectedColorIdx, setSelectedColorIdx] = useState(initialColorIdx);
   const [gallerySlide, setGallerySlide] = useState(0);
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
@@ -74,27 +81,24 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         product.sizes[0] ??
         '0-3M'
     );
-    setSelectedColorIdx(0);
+    setSelectedColorIdx(initialColorIdx);
     setGallerySlide(0);
     setJustAdded(false);
-  }, [product]);
+  }, [product, initialColorIdx]);
 
-  const primaryHex = product.garmentColor || '#F5EFE2';
-  const primaryColorName = inferColorName(primaryHex, product.colorName);
-  const colorChoices = [
-    { name: primaryColorName, hex: primaryHex },
-    ...(primaryColorName !== 'Crema'
-      ? [{ name: 'Crema', hex: '#F5EFE2' }]
-      : [{ name: 'Miel', hex: '#CBB195' }]),
-  ];
+  const colorChoices = getProductColorChoices(product);
   const activeColor = colorChoices[selectedColorIdx] ?? colorChoices[0];
+  const baseHex = colorChoices[0]?.hex ?? '#F5EFE2';
 
   const pricing = getEffectivePricing(product);
   const activeStock = getSizeStock(product, selectedSize);
 
   const handleAdd = () => {
     if (activeStock <= 0) return;
-    onAddToCart(product, selectedSize);
+    onAddToCart(product, selectedSize, {
+      name: activeColor.name,
+      hex: activeColor.hex,
+    });
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 2400);
   };
@@ -108,25 +112,18 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           {/* Left Column: Sticker-Free Rounded Editorial Gallery */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="relative aspect-[3/4] lg:aspect-[4/5] w-full rounded-2xl overflow-hidden bg-[#F5EFE6]">
-              {gallerySlide === 0 && product.imageUrl ? (
-                <img
-                  src={product.imageUrl}
-                  alt={product.name}
-                  className="w-full h-full object-cover object-center"
-                />
-              ) : (
-                <div
-                  className="w-full h-full flex flex-col items-center justify-center p-10 text-center"
-                  style={{ backgroundColor: activeColor.hex }}
-                >
-                  <img
-                    src={product.imageUrl || config.logoUrl}
-                    alt={`${product.name} vista detalle`}
-                    className="w-3/4 h-3/4 object-contain drop-shadow-md rounded-xl"
-                  />
-                </div>
-              )}
+            <div
+              className="relative aspect-[3/4] lg:aspect-square lg:max-h-[590px] w-full rounded-3xl overflow-hidden bg-[#F5EFE6] shadow-[0_12px_36px_rgba(30,23,19,0.08)]"
+              data-testid="pdp-gallery-stage"
+            >
+              <GarmentImagePreview
+                src={product.imageUrl || config.logoUrl}
+                alt={`${product.name} · Color ${activeColor.name}`}
+                baseHex={baseHex}
+                selectedHex={activeColor.hex}
+                isOriginalColor={activeColor.isOriginal}
+                zoomed={gallerySlide === 1}
+              />
 
               {/* ONLY < Back (top-left) and Heart Favorite (top-right) — NO badges/stickers */}
               <button
@@ -134,7 +131,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 onClick={onBack}
                 data-testid="pdp-back-button"
                 aria-label="Volver al catálogo"
-                className="absolute top-4 left-4 w-11 h-11 rounded-full bg-white/90 backdrop-blur-sm text-[#3B2D26] flex items-center justify-center shadow-sm hover:bg-white transition-colors cursor-pointer"
+                className="absolute top-4 left-4 w-11 h-11 rounded-full bg-white/92 backdrop-blur-sm text-[#3B2D26] flex items-center justify-center shadow-sm hover:bg-white transition-colors cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -144,7 +141,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 onClick={() => onToggleFavorite(product.id)}
                 data-testid="pdp-favorite-button"
                 aria-label={isFavorite ? 'Quitar de favoritos' : 'Guardar en favoritos'}
-                className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/90 backdrop-blur-sm text-[#3B2D26] flex items-center justify-center shadow-sm hover:bg-white transition-colors cursor-pointer"
+                className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/92 backdrop-blur-sm text-[#3B2D26] flex items-center justify-center shadow-sm hover:bg-white transition-colors cursor-pointer"
               >
                 <Heart
                   className={`w-5 h-5 ${isFavorite ? 'fill-[#A63A2B] text-[#A63A2B]' : ''}`}
@@ -153,27 +150,54 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               </button>
             </div>
 
-            {/* Centered Pagination Dots */}
-            <div className="flex items-center justify-center gap-2 pt-1">
-              {[0, 1].map((idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setGallerySlide(idx)}
-                  aria-label={`Vista ${idx + 1} de la prenda`}
-                  className={`h-2 rounded-full transition-all cursor-pointer ${
-                    gallerySlide === idx
-                      ? 'w-6 bg-[#3B2D26]'
-                      : 'w-2 bg-[#3B2D26]/25'
-                  }`}
-                />
-              ))}
+            {/* Thumbnail Strip + Centered Pagination Dots */}
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="flex items-center gap-2.5">
+                {[0, 1].map((idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setGallerySlide(idx)}
+                    aria-label={idx === 0 ? 'Vista completa' : 'Detalle del tejido'}
+                    className={`w-14 h-16 rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      gallerySlide === idx
+                        ? 'border-[#3B2D26] ring-1 ring-[#3B2D26]'
+                        : 'border-[#3B2D26]/15 opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <GarmentImagePreview
+                      src={product.imageUrl || config.logoUrl}
+                      alt={idx === 0 ? 'Vista completa' : 'Detalle'}
+                      baseHex={baseHex}
+                      selectedHex={activeColor.hex}
+                      isOriginalColor={activeColor.isOriginal}
+                      zoomed={idx === 1}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {[0, 1].map((idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setGallerySlide(idx)}
+                    aria-label={`Vista ${idx + 1} de la prenda`}
+                    className={`h-2 rounded-full transition-all cursor-pointer ${
+                      gallerySlide === idx
+                        ? 'w-6 bg-[#3B2D26]'
+                        : 'w-2 bg-[#3B2D26]/25'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 
           {/* Right Column: High-Conversion Editorial Info */}
           <div className="lg:col-span-5 space-y-6 lg:sticky lg:top-24">
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#3B2D26] leading-tight">
                 {product.name}
               </h1>
@@ -181,21 +205,22 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 Algodón orgánico · Suave e hipoalergénico
               </p>
 
-              {/* Price Row */}
-              <div className="flex flex-wrap items-center gap-3 pt-2 font-mono-tabular">
+              {/* Price Row — Refined Editorial Serif Numerals */}
+              <div className="flex flex-wrap items-baseline gap-3.5 pt-2">
                 <span
-                  className={`text-2xl sm:text-3xl font-semibold ${
-                    pricing.compareAtPrice ? 'text-[#A63A2B]' : 'text-[#3B2D26]'
+                  data-testid="pdp-price"
+                  className={`font-price-editorial text-3xl sm:text-[38px] font-semibold leading-none ${
+                    pricing.compareAtPrice ? 'text-[#A63A2B]' : 'text-[#231A16]'
                   }`}
                 >
                   {formatCurrency(pricing.currentPrice)}
                 </span>
                 {pricing.compareAtPrice && (
                   <>
-                    <span className="text-base text-[#8C7A70] line-through">
+                    <span className="font-price-editorial text-xl text-[#8C7A70] line-through">
                       {formatCurrency(pricing.compareAtPrice)}
                     </span>
-                    <span className="rounded-full bg-[#F5EAE5] px-3 py-1 text-xs font-sans font-medium text-[#A63A2B]">
+                    <span className="rounded-full bg-[#F5EAE5] px-3 py-1 text-xs font-medium text-[#A63A2B]">
                       {pricing.discountPercent}% de descuento
                     </span>
                   </>
@@ -210,11 +235,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             </div>
 
             {/* Color Selector with Name + 36px Swatches */}
-            <div className="space-y-3 pt-2 border-t border-[#3B2D26]/10">
-              <p className="text-sm text-[#3B2D26]">
+            <div className="space-y-3 pt-3 border-t border-[#3B2D26]/10">
+              <p className="text-sm text-[#3B2D26]" data-testid="pdp-active-color-label">
                 Color: <strong className="font-medium">{activeColor.name}</strong>
               </p>
-              <div className="flex items-start gap-4">
+              <div className="flex items-start gap-5">
                 {colorChoices.map((choice, idx) => {
                   const selected = idx === selectedColorIdx;
                   return (
@@ -222,19 +247,22 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                       key={choice.name}
                       type="button"
                       onClick={() => setSelectedColorIdx(idx)}
+                      data-testid={`pdp-color-swatch-${idx}`}
+                      aria-label={`Seleccionar color ${choice.name}`}
+                      aria-pressed={selected}
                       className="flex flex-col items-center gap-1.5 cursor-pointer group"
                     >
                       <span
-                        className={`w-9 h-9 rounded-full border transition-all ${
+                        className={`w-9 h-9 rounded-full border transition-all duration-200 ${
                           selected
-                            ? 'ring-2 ring-offset-2 ring-[#3B2D26] border-[#3B2D26]/30'
+                            ? 'ring-2 ring-offset-2 ring-[#3B2D26] border-[#3B2D26]/30 scale-105'
                             : 'border-[#3B2D26]/25 group-hover:scale-105'
                         }`}
                         style={{ backgroundColor: choice.hex }}
                       />
                       <span
-                        className={`text-[11px] ${
-                          selected ? 'font-medium text-[#3B2D26]' : 'text-[#766257]'
+                        className={`text-[11px] transition-colors ${
+                          selected ? 'font-semibold text-[#3B2D26]' : 'text-[#766257]'
                         }`}
                       >
                         {choice.name}
@@ -343,8 +371,14 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-4">
           <div className="hidden sm:block">
             <p className="text-sm font-medium text-[#3B2D26]">{product.name}</p>
-            <p className="text-xs text-[#6E5C52] font-mono-tabular">
-              Talla {selectedSize} · {activeColor.name} · {formatCurrency(pricing.currentPrice)}
+            <p className="text-xs text-[#6E5C52] flex items-baseline gap-1.5">
+              <span>Talla {selectedSize}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeColor.name}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-price-editorial text-lg font-semibold text-[#231A16]">
+                {formatCurrency(pricing.currentPrice)}
+              </span>
             </p>
           </div>
 

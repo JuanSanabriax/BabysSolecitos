@@ -468,7 +468,7 @@ export async function publishFullCatalogToCloud(
 export async function createOrderInCloud(order: OrderInvoice): Promise<void> {
   const safeId = order.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
   const path = `orders/${safeId}`;
-  // Strip base64 data URLs to obey Firestore 300-char imageUrl rule on /orders
+  // Strip base64 data URLs on product thumbnails to obey Firestore 300-char item imageUrl rule
   const safeItems = order.items.slice(0, 50).map((item) => ({
     productId: item.productId.slice(0, 128),
     name: item.name.slice(0, 120),
@@ -491,11 +491,12 @@ export async function createOrderInCloud(order: OrderInvoice): Promise<void> {
     taxId: order.taxId.trim().slice(0, 32),
     email: order.email.trim().slice(0, 120),
     phone: order.phone.trim().slice(0, 30),
-    city: order.city.trim().slice(0, 80),
+    city: order.city.trim().slice(0, 60),
     address: order.address.trim().slice(0, 240),
     reference: order.reference.trim().slice(0, 200),
     giftNote: order.giftNote.trim().slice(0, 300),
     paymentMethod: order.paymentMethod,
+    transferReceiptUrl: String(order.transferReceiptUrl ?? '').slice(0, 340000),
     couponCode: order.couponCode.trim().slice(0, 24),
     subtotal: Math.max(0, Math.round(order.subtotal * 100) / 100),
     discountAmount: Math.max(0, Math.round(order.discountAmount * 100) / 100),
@@ -557,6 +558,7 @@ export async function fetchAdminOrders(): Promise<OrderInvoice[]> {
           data.paymentMethod === 'contraentrega'
             ? data.paymentMethod
             : 'transferencia',
+        transferReceiptUrl: String(data.transferReceiptUrl ?? ''),
         couponCode: String(data.couponCode ?? ''),
         subtotal: Number(data.subtotal ?? 0),
         discountAmount: Number(data.discountAmount ?? 0),
@@ -585,5 +587,61 @@ export async function updateOrderStatusInCloud(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateOrderInCloud(order: OrderInvoice): Promise<void> {
+  const safeId = order.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+  const path = `orders/${safeId}`;
+  const safeItems = order.items.slice(0, 30).map((item) => ({
+    productId: item.productId.slice(0, 128),
+    name: item.name.slice(0, 120),
+    size: item.size,
+    colorName: item.colorName.slice(0, 40),
+    quantity: Math.min(99, Math.max(1, Math.round(item.quantity))),
+    unitPrice: Math.max(0.01, Math.round(item.unitPrice * 100) / 100),
+    lineTotal: Math.max(0.01, Math.round(item.lineTotal * 100) / 100),
+    imageUrl: item.imageUrl.startsWith('data:')
+      ? ''
+      : item.imageUrl.slice(0, 290),
+  }));
+
+  try {
+    await updateDoc(doc(db, 'orders', safeId), {
+      status: order.status,
+      billingType: order.billingType,
+      customerName: order.customerName.trim().slice(0, 120) || 'Consumidor Final',
+      taxId:
+        order.billingType === 'consumidor-final'
+          ? '9999999999999'
+          : order.taxId.trim().slice(0, 32) || '9999999999999',
+      email: order.email.trim().slice(0, 120),
+      phone: order.phone.trim().slice(0, 30),
+      city: order.city.trim().slice(0, 60) || 'Guayaquil',
+      address: order.address.trim().slice(0, 240) || 'Dirección',
+      reference: order.reference.trim().slice(0, 200),
+      giftNote: order.giftNote.trim().slice(0, 300),
+      paymentMethod: order.paymentMethod,
+      transferReceiptUrl: String(order.transferReceiptUrl ?? '').slice(0, 340000),
+      couponCode: order.couponCode.trim().slice(0, 24),
+      subtotal: Math.max(0.01, Math.round(order.subtotal * 100) / 100),
+      discountAmount: Math.max(0, Math.round(order.discountAmount * 100) / 100),
+      shippingCost: Math.max(0, Math.round(order.shippingCost * 100) / 100),
+      total: Math.max(0, Math.round(order.total * 100) / 100),
+      items: safeItems,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteOrderFromCloud(orderId: string): Promise<void> {
+  const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+  const path = `orders/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'orders', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

@@ -3,10 +3,10 @@ import { Gift, MessageCircle, Minus, Plus, Tag, Trash2, X } from 'lucide-react';
 import type { BabySize, PromoCoupon } from '../types';
 import {
   formatCurrency,
-  inferColorName,
   validateCouponCode,
   type CartSummary,
 } from '../utils/commerce';
+import { GarmentImagePreview } from './GarmentImagePreview';
 
 interface CartDrawerProps {
   open: boolean;
@@ -17,8 +17,13 @@ interface CartDrawerProps {
   coupons: PromoCoupon[];
   appliedCouponCode: string;
   onApplyCouponCode: (code: string) => void;
-  onUpdateQuantity: (productId: string, size: BabySize, delta: number) => void;
-  onRemoveItem: (productId: string, size: BabySize) => void;
+  onUpdateQuantity: (
+    productId: string,
+    size: BabySize,
+    delta: number,
+    colorName?: string
+  ) => void;
+  onRemoveItem: (productId: string, size: BabySize, colorName?: string) => void;
   onProceedToCheckout: () => void;
 }
 
@@ -104,17 +109,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <>
               {summary.lineItems.map((item) => (
                 <div
-                  key={`${item.product.id}-${item.size}`}
-                  className="flex gap-3.5 rounded-xl bg-white border border-[#3B2D26]/10 p-3.5"
+                  key={`${item.product.id}-${item.size}-${item.colorName}`}
+                  className="flex gap-3.5 rounded-xl bg-white border border-[#3B2D26]/10 p-3.5 shadow-[0_2px_10px_rgba(30,23,19,0.03)]"
                 >
-                  <div className="w-16 h-20 rounded-lg bg-[#F5EFE6] overflow-hidden shrink-0">
-                    {item.product.imageUrl && (
-                      <img
-                        src={item.product.imageUrl}
-                        alt={item.product.name}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
+                  <div className="w-16 h-20 rounded-lg overflow-hidden shrink-0">
+                    <GarmentImagePreview
+                      src={item.product.imageUrl}
+                      alt={item.product.name}
+                      baseHex={item.product.garmentColor}
+                      selectedHex={item.colorHex}
+                      isOriginalColor={
+                        item.colorHex.toUpperCase() ===
+                        (item.product.garmentColor || '#F5EFE2').toUpperCase()
+                      }
+                    />
                   </div>
 
                   <div className="flex-1 min-w-0">
@@ -123,14 +131,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         <p className="font-medium text-xs sm:text-sm text-[#3B2D26] line-clamp-1">
                           {item.product.name}
                         </p>
-                        <p className="text-xs text-[#766257] mt-0.5">
-                          Talla: {item.size} ·{' '}
-                          {inferColorName(item.product.garmentColor, item.product.colorName)}
+                        <p className="text-xs text-[#766257] mt-0.5 flex items-center gap-1.5">
+                          <span>Talla: {item.size}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-full border border-[#3B2D26]/20"
+                            style={{ backgroundColor: item.colorHex }}
+                            aria-hidden="true"
+                          />
+                          <span>{item.colorName}</span>
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onRemoveItem(item.product.id, item.size)}
+                        onClick={() =>
+                          onRemoveItem(item.product.id, item.size, item.colorName)
+                        }
                         aria-label={`Eliminar ${item.product.name}`}
                         className="text-[#8C7A70] hover:text-[#9E3F35] cursor-pointer"
                       >
@@ -142,7 +158,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <div className="inline-flex items-center rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3]">
                         <button
                           type="button"
-                          onClick={() => onUpdateQuantity(item.product.id, item.size, -1)}
+                          onClick={() =>
+                            onUpdateQuantity(
+                              item.product.id,
+                              item.size,
+                              -1,
+                              item.colorName
+                            )
+                          }
                           aria-label="Restar unidad"
                           className="p-1.5 text-[#3B2D26] hover:bg-white rounded-l-lg cursor-pointer"
                         >
@@ -153,7 +176,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => onUpdateQuantity(item.product.id, item.size, 1)}
+                          onClick={() =>
+                            onUpdateQuantity(
+                              item.product.id,
+                              item.size,
+                              1,
+                              item.colorName
+                            )
+                          }
                           aria-label="Sumar unidad"
                           className="p-1.5 text-[#3B2D26] hover:bg-white rounded-r-lg cursor-pointer"
                         >
@@ -161,7 +191,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </button>
                       </div>
 
-                      <span className="font-mono-tabular text-sm font-medium text-[#3B2D26]">
+                      <span className="font-price-editorial text-lg font-semibold text-[#2B201B]">
                         {formatCurrency(item.lineTotal)}
                       </span>
                     </div>
@@ -187,9 +217,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     type="text"
                     value={couponInput}
                     onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                    placeholder="Ej: MAMA10"
+                    placeholder="Ingresa tu código"
                     data-testid="cart-coupon-input"
-                    className="flex-1 rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-1.5 text-xs text-[#3B2D26] uppercase"
+                    className="flex-1 rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-1.5 text-xs text-[#3B2D26] uppercase placeholder:normal-case"
                   />
                   <button
                     type="submit"
@@ -232,26 +262,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         {summary.lineItems.length > 0 && (
           <div className="border-t border-[#3B2D26]/10 bg-white px-6 py-5 space-y-4">
             <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between text-[#5D4C42]">
+              <div className="flex justify-between items-baseline text-[#5D4C42]">
                 <span>Subtotal</span>
-                <span className="font-mono-tabular">
+                <span className="font-price-editorial text-lg font-medium text-[#3B2D26]">
                   {formatCurrency(summary.subtotal)}
                 </span>
               </div>
               {summary.discountAmount > 0 && (
-                <div className="flex justify-between text-[#5E755F]">
+                <div className="flex justify-between items-baseline text-[#5E755F]">
                   <span>
                     Descuento ({summary.discountPercent}%
                     {appliedCouponCode ? ` · ${appliedCouponCode}` : ''})
                   </span>
-                  <span className="font-mono-tabular">
+                  <span className="font-price-editorial text-lg font-medium">
                     -{formatCurrency(summary.discountAmount)}
                   </span>
                 </div>
               )}
-              <div className="flex justify-between font-medium text-base text-[#3B2D26] pt-1.5 border-t border-[#3B2D26]/10">
+              <div className="flex justify-between items-baseline font-medium text-base text-[#3B2D26] pt-2 border-t border-[#3B2D26]/10">
                 <span>Total estimado</span>
-                <span className="font-mono-tabular" data-testid="cart-total">
+                <span
+                  className="font-price-editorial text-2xl font-semibold text-[#2B201B]"
+                  data-testid="cart-total"
+                >
                   {formatCurrency(summary.total)}
                 </span>
               </div>

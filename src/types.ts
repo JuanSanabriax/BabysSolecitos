@@ -103,6 +103,8 @@ export interface CartItem {
   productId: string;
   size: BabySize;
   quantity: number;
+  colorName?: string;
+  colorHex?: string;
 }
 
 export type SocialPlatform = 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'web';
@@ -203,6 +205,7 @@ export interface OrderInvoice {
   reference: string;
   giftNote: string;
   paymentMethod: PaymentMethod;
+  transferReceiptUrl?: string;
   couponCode: string;
   subtotal: number;
   discountAmount: number;

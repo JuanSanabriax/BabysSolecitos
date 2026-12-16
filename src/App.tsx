@@ -19,6 +19,7 @@ import {
 } from './utils/commerce';
 import {
   createOrderInCloud,
+  deleteOrderFromCloud,
   deleteProductFromCloud,
   fetchAdminCloudState,
   fetchAdminOrders,
@@ -26,6 +27,7 @@ import {
   publishStoreConfigToCloud,
   saveProductToCloud,
   subscribePublicStore,
+  updateOrderInCloud,
   updateOrderStatusInCloud,
 } from './utils/firebaseStore';
 import { HeaderBar } from './components/HeaderBar';
@@ -104,6 +106,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('storefront');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [selectedProductColorIdx, setSelectedProductColorIdx] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<HeaderCategoryTab>('todo');
   const [searchQuery, setSearchQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -295,34 +298,55 @@ export default function App() {
     }, 60);
   };
 
-  const handleSelectProduct = (product: Product) => {
+  const handleSelectProduct = (product: Product, initialColorIdx = 0) => {
     setSelectedProductId(product.id);
+    setSelectedProductColorIdx(initialColorIdx);
     setViewMode('product');
   };
 
-  const handleAddToCart = (product: Product, size: BabySize) => {
+  const handleAddToCart = (
+    product: Product,
+    size: BabySize,
+    color?: { name: string; hex: string }
+  ) => {
     setCartItems((prev) => {
+      const targetColorName = color?.name?.trim() || undefined;
       const idx = prev.findIndex(
-        (i) => i.productId === product.id && i.size === size
+        (i) =>
+          i.productId === product.id &&
+          i.size === size &&
+          (i.colorName || undefined) === targetColorName
       );
       if (idx >= 0) {
         return prev.map((item, i) =>
           i === idx ? { ...item, quantity: item.quantity + 1 } : item
         );
       }
-      return [...prev, { productId: product.id, size, quantity: 1 }];
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          size,
+          quantity: 1,
+          colorName: targetColorName,
+          colorHex: color?.hex,
+        },
+      ];
     });
   };
 
   const handleUpdateQuantity = (
     productId: string,
     size: BabySize,
-    delta: number
+    delta: number,
+    colorName?: string
   ) => {
     setCartItems((prev) =>
       prev
         .map((item) =>
-          item.productId === productId && item.size === size
+          item.productId === productId &&
+          item.size === size &&
+          (!colorName || (item.colorName || '') === colorName || !item.colorName)
             ? { ...item, quantity: item.quantity + delta }
             : item
         )
@@ -330,10 +354,19 @@ export default function App() {
     );
   };
 
-  const handleRemoveItem = (productId: string, size: BabySize) => {
+  const handleRemoveItem = (
+    productId: string,
+    size: BabySize,
+    colorName?: string
+  ) => {
     setCartItems((prev) =>
       prev.filter(
-        (item) => !(item.productId === productId && item.size === size)
+        (item) =>
+          !(
+            item.productId === productId &&
+            item.size === size &&
+            (!colorName || (item.colorName || '') === colorName || !item.colorName)
+          )
       )
     );
   };
@@ -383,6 +416,61 @@ export default function App() {
         setCloudFeedback({
           type: 'err',
           text: 'Estado actualizado localmente, pero falló la sincronización en la nube.',
+        });
+      }
+    }
+  };
+
+  const handleUpdateOrder = async (updatedOrder: OrderInvoice) => {
+    const existing = orders.find((o) => o.id === updatedOrder.id);
+    const shouldDeductStock =
+      existing &&
+      existing.status !== 'Pagado' &&
+      updatedOrder.status === 'Pagado';
+
+    const stamped: OrderInvoice = {
+      ...updatedOrder,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setOrders((prev) =>
+      prev.map((o) => (o.id === stamped.id ? stamped : o))
+    );
+
+    if (shouldDeductStock && existing) {
+      const updatedProducts = deductInventoryForOrder(products, stamped.items);
+      setProducts(updatedProducts);
+      if (cloudUser) {
+        for (const item of stamped.items) {
+          const idx = updatedProducts.findIndex((p) => p.id === item.productId);
+          if (idx >= 0) {
+            void saveProductToCloud(updatedProducts[idx], idx).catch(() => {});
+          }
+        }
+      }
+    }
+
+    if (cloudUser) {
+      try {
+        await updateOrderInCloud(stamped);
+      } catch {
+        setCloudFeedback({
+          type: 'err',
+          text: 'Factura actualizada localmente, pero falló la sincronización en la nube.',
+        });
+      }
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    if (cloudUser) {
+      try {
+        await deleteOrderFromCloud(orderId);
+      } catch {
+        setCloudFeedback({
+          type: 'err',
+          text: 'Factura eliminada localmente, pero falló al eliminar de la nube.',
         });
       }
     }
@@ -574,6 +662,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF8F3] text-[#3B2D26]">
+      {config.promoBanner?.trim() && (
+        <div
+          data-testid="store-promo-banner"
+          className="bg-[#3B2D26] text-[#FBF8F3] text-xs text-center py-2 px-4 tracking-wide no-print"
+        >
+          {config.promoBanner.trim()}
+        </div>
+      )}
+
       <HeaderBar
         storeName={config.storeName}
         logoUrl={config.logoUrl}
@@ -627,6 +724,7 @@ export default function App() {
         {viewMode === 'product' && selectedProduct && (
           <ProductDetailView
             product={selectedProduct}
+            initialColorIdx={selectedProductColorIdx}
             config={config}
             isFavorite={favorites.includes(selectedProduct.id)}
             onToggleFavorite={handleToggleFavorite}
@@ -660,6 +758,7 @@ export default function App() {
         <Footer
           storeName={config.storeName}
           whatsappNumber={config.whatsappNumber}
+          editorialQuote={config.editorialQuote}
           socialLinks={config.socialLinks ?? []}
           onSecretTrigger={() => setAdminOpen(true)}
         />
@@ -703,6 +802,8 @@ export default function App() {
         onUpsertProduct={handleUpsertProduct}
         onDeleteProduct={handleDeleteProduct}
         onUpdateOrderStatus={handleUpdateOrderStatus}
+        onUpdateOrder={handleUpdateOrder}
+        onDeleteOrder={handleDeleteOrder}
         onRefreshOrders={handleRefreshOrders}
         onApplySnapshot={handleApplySnapshot}
       />

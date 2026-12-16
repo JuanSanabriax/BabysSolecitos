@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
   CreditCard,
   FileText,
+  Image as ImageIcon,
   Landmark,
   MessageCircle,
   Printer,
+  Trash2,
   Truck,
+  Upload,
 } from 'lucide-react';
 import type {
   BillingType,
@@ -25,6 +28,7 @@ import {
   validateCouponCode,
   type CartSummary,
 } from '../utils/commerce';
+import { compressImageFile } from '../utils/imageCompress';
 
 export const PrintableOfficialInvoice: React.FC<{
   order: OrderInvoice;
@@ -130,13 +134,17 @@ export const PrintableOfficialInvoice: React.FC<{
                 <td className="py-2.5 pr-3">
                   <p className="font-medium text-[#1C1613]">{item.name}</p>
                   <p className="text-[11px] text-[#6E5C52]">
-                    Talla {item.size} · {item.colorName} ({formatCurrency(item.unitPrice)})
+                    Talla {item.size} · {item.colorName} (
+                    <span className="font-price-editorial text-xs font-medium">
+                      {formatCurrency(item.unitPrice)}
+                    </span>
+                    )
                   </p>
                 </td>
                 <td className="py-2.5 px-2 text-center font-mono-tabular">
                   {item.quantity}
                 </td>
-                <td className="py-2.5 pl-2 text-right font-mono-tabular font-medium">
+                <td className="py-2.5 pl-2 text-right font-price-editorial text-base font-semibold text-[#1C1613]">
                   {formatCurrency(item.lineTotal)}
                 </td>
               </tr>
@@ -147,27 +155,34 @@ export const PrintableOfficialInvoice: React.FC<{
 
       {/* Totals */}
       <div className="space-y-1.5 text-xs sm:text-sm">
-        <div className="flex justify-between text-[#5D4C42]">
+        <div className="flex justify-between items-baseline text-[#5D4C42]">
           <span>Subtotal prendas</span>
-          <span className="font-mono-tabular">{formatCurrency(order.subtotal)}</span>
+          <span className="font-price-editorial text-base font-medium text-[#1C1613]">
+            {formatCurrency(order.subtotal)}
+          </span>
         </div>
         {order.discountAmount > 0 && (
-          <div className="flex justify-between text-[#5E755F]">
+          <div className="flex justify-between items-baseline text-[#5E755F]">
             <span>
               Descuento promocional{order.couponCode ? ` (${order.couponCode})` : ''}
             </span>
-            <span className="font-mono-tabular">
+            <span className="font-price-editorial text-base font-medium">
               -{formatCurrency(order.discountAmount)}
             </span>
           </div>
         )}
-        <div className="flex justify-between text-[#5D4C42]">
+        <div className="flex justify-between items-baseline text-[#5D4C42]">
           <span>Envío asegurado</span>
-          <span className="font-mono-tabular">{formatCurrency(order.shippingCost)}</span>
+          <span className="font-price-editorial text-base font-medium text-[#1C1613]">
+            {formatCurrency(order.shippingCost)}
+          </span>
         </div>
-        <div className="flex justify-between text-base font-semibold text-[#1C1613] pt-2 border-t border-[#3B2D26]/12">
+        <div className="flex justify-between items-baseline text-base font-semibold text-[#1C1613] pt-2 border-t border-[#3B2D26]/12">
           <span>TOTAL</span>
-          <span className="font-mono-tabular" data-testid="invoice-grand-total">
+          <span
+            className="font-price-editorial text-2xl font-semibold text-[#1C1613]"
+            data-testid="invoice-grand-total"
+          >
             {formatCurrency(order.total)}
           </span>
         </div>
@@ -176,6 +191,19 @@ export const PrintableOfficialInvoice: React.FC<{
       {order.giftNote.trim() && (
         <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/10 p-3 text-xs text-[#5D4C42]">
           <strong>Dedicatoria:</strong> {order.giftNote}
+        </div>
+      )}
+
+      {order.paymentMethod === 'transferencia' && order.transferReceiptUrl && (
+        <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/12 p-3 space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5E755F]">
+            Comprobante de transferencia adjuntado
+          </p>
+          <img
+            src={order.transferReceiptUrl}
+            alt="Comprobante de transferencia"
+            className="max-h-40 rounded-lg border border-[#3B2D26]/10 object-contain bg-white"
+          />
         </div>
       )}
 
@@ -212,10 +240,13 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
   const [taxId, setTaxId] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [city, setCity] = useState('Guayaquil');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [reference, setReference] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('transferencia');
+  const [transferReceiptUrl, setTransferReceiptUrl] = useState('');
+  const [receiptInfo, setReceiptInfo] = useState('');
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
   const [couponInput, setCouponInput] = useState(appliedCouponCode);
   const [couponError, setCouponError] = useState('');
   const [formError, setFormError] = useState('');
@@ -228,7 +259,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
         productId: l.product.id,
         name: l.product.name,
         size: l.size,
-        colorName: inferColorName(l.product.garmentColor, l.product.colorName),
+        colorName: l.colorName || inferColorName(l.product.garmentColor, l.product.colorName),
         quantity: l.quantity,
         unitPrice: l.product.price,
         lineTotal: l.lineTotal,
@@ -252,6 +283,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
       reference: reference.trim(),
       giftNote,
       paymentMethod,
+      transferReceiptUrl: paymentMethod === 'transferencia' ? transferReceiptUrl : '',
       couponCode: appliedCouponCode,
       subtotal: summary.subtotal,
       discountAmount: summary.discountAmount,
@@ -272,11 +304,25 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
       reference,
       giftNote,
       paymentMethod,
+      transferReceiptUrl,
       appliedCouponCode,
       summary,
       lineItemsForOrder,
     ]
   );
+
+  const handleReceiptUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError('');
+    try {
+      const { dataUrl, sizeKb } = await compressImageFile(file, 220 * 1024);
+      setTransferReceiptUrl(dataUrl);
+      setReceiptInfo(`Comprobante adjuntado (${sizeKb} KB).`);
+    } catch {
+      setFormError('No pudimos procesar la imagen del comprobante. Intenta con otra captura.');
+    }
+  };
 
   const handleApplyCoupon = () => {
     const clean = couponInput.trim().toUpperCase();
@@ -324,6 +370,12 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
       setFormError('Ingresa tu ciudad y dirección exacta de entrega.');
       return;
     }
+    if (paymentMethod === 'transferencia' && !transferReceiptUrl) {
+      setFormError(
+        'Adjunta la captura del comprobante de transferencia para finalizar tu compra.'
+      );
+      return;
+    }
 
     setSubmitting(true);
     const nowIso = new Date().toISOString();
@@ -336,6 +388,20 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+
+    // Launch WhatsApp dispatch chat immediately inside the click gesture without window.open
+    const waHref = buildWhatsAppUrl(
+      config.whatsappNumber,
+      buildWhatsAppInvoiceMessage(newOrder, config.storeName)
+    );
+    const launchAnchor = document.createElement('a');
+    launchAnchor.href = waHref;
+    launchAnchor.target = '_blank';
+    launchAnchor.rel = 'noopener noreferrer';
+    launchAnchor.style.display = 'none';
+    document.body.appendChild(launchAnchor);
+    launchAnchor.click();
+    document.body.removeChild(launchAnchor);
 
     try {
       await onSubmitOrder(newOrder);
@@ -360,13 +426,13 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
             <CheckCircle2 className="w-7 h-7 text-[#5E755F] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5E755F]">
-                Pedido confirmado y facturado
+                Pedido confirmado y listo para agendar despacho
               </p>
               <h1 className="font-editorial text-3xl font-medium text-[#3B2D26] mt-1">
                 Orden {confirmedOrder.orderNumber}
               </h1>
               <p className="text-xs sm:text-sm text-[#5D4C42] mt-1">
-                Descarga o imprime tu factura oficial en PDF y envíala por WhatsApp para coordinar el despacho inmediato.
+                Si no se abrió el chat de WhatsApp automáticamente, presiona el botón de abajo para coordinar despacho, agenda y entrega inmediata.
               </p>
             </div>
           </div>
@@ -400,7 +466,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
             className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#3B2D26] px-6 py-3.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] transition-colors shadow-sm min-h-[48px]"
           >
             <MessageCircle className="w-4 h-4 text-[#E6C79C]" aria-hidden="true" />
-            <span>Enviar Factura por WhatsApp</span>
+            <span>Abrir Chat de WhatsApp</span>
           </a>
         </div>
 
@@ -580,7 +646,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
                   required
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="Guayaquil / Quito / Cuenca…"
+                  placeholder="Ej: Tu ciudad o cantón de entrega"
                   className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2.5 text-sm text-[#3B2D26]"
                 />
               </div>
@@ -677,11 +743,84 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
             </div>
 
             {paymentMethod === 'transferencia' && (
-              <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/12 p-3.5 text-xs text-[#5D4C42]">
-                <p className="font-medium text-[#3B2D26] mb-1">
-                  Datos bancarios oficiales:
-                </p>
-                <p>{config.bankDetails}</p>
+              <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/12 p-4 space-y-3 text-xs text-[#5D4C42]">
+                <div>
+                  <p className="font-medium text-[#3B2D26] mb-1">
+                    Datos bancarios oficiales:
+                  </p>
+                  <p>{config.bankDetails}</p>
+                </div>
+
+                <div
+                  className="pt-3 border-t border-[#3B2D26]/10 space-y-2.5"
+                  data-testid="checkout-transfer-receipt-box"
+                >
+                  <p className="font-medium text-[#3B2D26]">
+                    Adjunta la captura del comprobante de transferencia *
+                  </p>
+                  <input
+                    ref={receiptInputRef}
+                    data-testid="checkout-transfer-receipt-input"
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleReceiptUpload(e)}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => receiptInputRef.current?.click()}
+                      data-testid="checkout-transfer-receipt-btn"
+                      className="inline-flex items-center gap-2 rounded-xl border border-[#3B2D26]/25 bg-white px-4 py-2 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {transferReceiptUrl
+                          ? 'Cambiar captura del comprobante'
+                          : 'Subir captura del comprobante'}
+                      </span>
+                    </button>
+
+                    {transferReceiptUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTransferReceiptUrl('');
+                          setReceiptInfo('');
+                        }}
+                        className="inline-flex items-center gap-1 text-xs text-[#9E3F35] hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Quitar</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {transferReceiptUrl ? (
+                    <div className="flex items-center gap-3 rounded-xl bg-white border border-[#3B2D26]/12 p-2.5">
+                      <img
+                        src={transferReceiptUrl}
+                        alt="Vista previa del comprobante de transferencia"
+                        data-testid="checkout-transfer-receipt-preview"
+                        className="w-16 h-16 rounded-lg object-cover border border-[#3B2D26]/10 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[#5E755F] flex items-center gap-1">
+                          <ImageIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{receiptInfo || 'Comprobante adjuntado'}</span>
+                        </p>
+                        <p className="text-[11px] text-[#766257] mt-0.5">
+                          Quedará guardado en tu orden y listo al abrir WhatsApp.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#766257]">
+                      Al presionar Finalizar compra se abrirá WhatsApp para agendar, despachar y entregar tu pedido.
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
@@ -691,8 +830,8 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
                 type="text"
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                placeholder="Cupón promocional (ej: MAMA10)"
-                className="flex-1 rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-xs text-[#3B2D26] uppercase"
+                placeholder="Código promocional"
+                className="flex-1 rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-xs text-[#3B2D26] uppercase placeholder:normal-case"
               />
               <button
                 type="button"
@@ -719,9 +858,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
           >
             <MessageCircle className="w-4 h-4 text-[#E6C79C]" aria-hidden="true" />
             <span>
-              {submitting
-                ? 'Generando factura oficial…'
-                : 'Confirmar Pedido y Enviar Factura por WhatsApp'}
+              {submitting ? 'Procesando pedido…' : 'Finalizar compra'}
             </span>
           </button>
         </form>

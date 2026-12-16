@@ -12,6 +12,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Search,
   Share2,
   Sparkles,
   Tag,
@@ -34,6 +35,7 @@ import {
   type GarmentType3D,
   type OrderInvoice,
   type OrderStatus,
+  type PaymentMethod,
   type Product,
   type PromoCoupon,
   type SocialLink,
@@ -43,6 +45,7 @@ import {
 } from '../types';
 import {
   formatCurrency,
+  getSizeStock,
   inferColorName,
   normalizeSocialUrl,
   parseBackupJson,
@@ -69,6 +72,8 @@ interface AdminModalProps {
   onUpsertProduct: (product: Product, isNew: boolean) => Promise<void> | void;
   onDeleteProduct: (id: string) => Promise<void> | void;
   onUpdateOrderStatus: (orderId: string, nextStatus: OrderStatus) => Promise<void> | void;
+  onUpdateOrder: (order: OrderInvoice) => Promise<void> | void;
+  onDeleteOrder: (orderId: string) => Promise<void> | void;
   onRefreshOrders: () => Promise<void>;
   onApplySnapshot: (snapshot: StoreSnapshot) => Promise<void> | void;
 }
@@ -127,6 +132,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onUpsertProduct,
   onDeleteProduct,
   onUpdateOrderStatus,
+  onUpdateOrder,
+  onDeleteOrder,
   onRefreshOrders,
   onApplySnapshot,
 }) => {
@@ -135,8 +142,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [pinError, setPinError] = useState('');
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
 
-  // Product editor state
+  // Product editor & stock filter state
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [productQuery, setProductQuery] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low'>('all');
   const [form, setForm] = useState<Omit<Product, 'id'>>(EMPTY_FORM);
   const [formMsg, setFormMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -151,6 +160,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   // Orders tab state
   const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatus | 'Todos'>('Todos');
   const [previewOrder, setPreviewOrder] = useState<OrderInvoice | null>(null);
+  const [editingOrder, setEditingOrder] = useState<OrderInvoice | null>(null);
+  const [orderSavedMsg, setOrderSavedMsg] = useState('');
 
   // Store settings draft
   const [storeDraft, setStoreDraft] = useState<StoreConfig>(config);
@@ -189,6 +200,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     return orders.filter((o) => o.status === orderStatusFilter);
   }, [orders, orderStatusFilter]);
 
+  const filteredProducts = useMemo(() => {
+    const q = productQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      if (q && !p.name.toLowerCase().includes(q) && !p.collectionId.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (stockFilter === 'low') {
+        const hasLowSize = p.sizes.some((s) => getSizeStock(p, s) <= 3);
+        const totalStock = p.sizes.reduce((sum, s) => sum + getSizeStock(p, s), 0);
+        return hasLowSize || totalStock <= 10;
+      }
+      return true;
+    });
+  }, [products, productQuery, stockFilter]);
+
   if (!open) return null;
 
   const handleClose = () => {
@@ -200,6 +226,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setSocialMsg(null);
     setBackupStatus(null);
     setPreviewOrder(null);
+    setEditingOrder(null);
+    setOrderSavedMsg('');
     if (window.location.hash === '#admin' || window.location.search.includes('admin=1')) {
       const url = new URL(window.location.href);
       url.hash = '';
@@ -825,60 +853,107 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </button>
                     </div>
 
-                    <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
-                      {products.map((p) => (
-                        <div
-                          key={p.id}
-                          className={`flex items-center justify-between gap-3 rounded-xl border p-3 bg-white ${
-                            editingId === p.id
-                              ? 'border-[#B88B4E]'
-                              : 'border-[#3B2D26]/10'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 rounded-lg bg-[#F5EFE6] overflow-hidden shrink-0">
-                              {p.imageUrl && (
-                                <img
-                                  src={p.imageUrl}
-                                  alt={p.name}
-                                  className="w-full h-full object-cover"
-                                />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-[#3B2D26] truncate">
-                                {p.name}
-                              </p>
-                              <p className="text-xs text-[#766257] font-mono-tabular">
-                                {getCollectionById(p.collectionId).name} ·{' '}
-                                {formatCurrency(p.price)}
-                                {p.compareAtPrice && p.compareAtPrice > p.price
-                                  ? ` (antes ${formatCurrency(p.compareAtPrice)})`
-                                  : ''}
-                              </p>
-                            </div>
-                          </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[160px]">
+                        <Search
+                          className="w-3.5 h-3.5 text-[#8C7A70] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={productQuery}
+                          onChange={(e) => setProductQuery(e.target.value)}
+                          placeholder="Buscar prenda o colección…"
+                          aria-label="Buscar prenda en inventario"
+                          data-testid="admin-product-search"
+                          className="w-full rounded-xl border border-[#3B2D26]/15 bg-white pl-8 pr-3 py-1.5 text-xs text-[#3B2D26]"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStockFilter((prev) => (prev === 'all' ? 'low' : 'all'))
+                        }
+                        data-testid="admin-stock-filter"
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                          stockFilter === 'low'
+                            ? 'border-[#9E3F35] bg-[#9E3F35] text-white'
+                            : 'border-[#3B2D26]/15 bg-white text-[#5D4C42]'
+                        }`}
+                      >
+                        {stockFilter === 'low' ? 'Solo stock bajo' : 'Ver stock bajo'}
+                      </button>
+                    </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => startEditProduct(p)}
-                              aria-label={`Editar ${p.name}`}
-                              className="p-2 rounded-lg text-[#5D4C42] hover:bg-[#F5EFE6] cursor-pointer"
-                            >
-                              <Pencil className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(p.id)}
-                              aria-label={`Eliminar ${p.name}`}
-                              className="p-2 rounded-lg text-[#766257] hover:text-[#9E3F35] hover:bg-[#F5EFE6] cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
+                    <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                      {filteredProducts.map((p) => {
+                        const totalStock = p.sizes.reduce(
+                          (sum, s) => sum + getSizeStock(p, s),
+                          0
+                        );
+                        return (
+                          <div
+                            key={p.id}
+                            data-testid={`admin-product-row-${p.id}`}
+                            className={`flex items-center justify-between gap-3 rounded-xl border p-3 bg-white ${
+                              editingId === p.id
+                                ? 'border-[#B88B4E]'
+                                : 'border-[#3B2D26]/10'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-12 h-12 rounded-lg bg-[#F5EFE6] overflow-hidden shrink-0">
+                                {p.imageUrl && (
+                                  <img
+                                    src={p.imageUrl}
+                                    alt={p.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-[#3B2D26] truncate">
+                                  {p.name}
+                                </p>
+                                <p className="text-xs text-[#766257] font-mono-tabular">
+                                  {getCollectionById(p.collectionId).name} ·{' '}
+                                  {formatCurrency(p.price)}
+                                  {p.compareAtPrice && p.compareAtPrice > p.price
+                                    ? ` (antes ${formatCurrency(p.compareAtPrice)})`
+                                    : ''}
+                                </p>
+                                <p
+                                  className={`text-[11px] font-mono-tabular ${
+                                    totalStock <= 8 ? 'text-[#9E3F35] font-medium' : 'text-[#5E755F]'
+                                  }`}
+                                >
+                                  Stock total: {totalStock} u. ({p.sizes.length} tallas)
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditProduct(p)}
+                                aria-label={`Editar ${p.name}`}
+                                data-testid={`admin-edit-product-${p.id}`}
+                                className="p-2 rounded-lg text-[#5D4C42] hover:bg-[#F5EFE6] cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(p.id)}
+                                aria-label={`Eliminar ${p.name}`}
+                                className="p-2 rounded-lg text-[#766257] hover:text-[#9E3F35] hover:bg-[#F5EFE6] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1384,6 +1459,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     )}
                   </div>
 
+                  {orderSavedMsg && (
+                    <p
+                      data-testid="admin-order-saved-msg"
+                      className="text-xs font-medium text-[#5E755F]"
+                    >
+                      {orderSavedMsg}
+                    </p>
+                  )}
+
                   {previewOrder ? (
                     <div className="space-y-4">
                       <div className="flex items-center justify-between no-print">
@@ -1405,6 +1489,334 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </div>
                       <PrintableOfficialInvoice order={previewOrder} config={config} />
                     </div>
+                  ) : editingOrder ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const recomputedTotal = Math.max(
+                          0,
+                          Math.round(
+                            (editingOrder.subtotal -
+                              editingOrder.discountAmount +
+                              editingOrder.shippingCost) *
+                              100
+                          ) / 100
+                        );
+                        const nextOrder: OrderInvoice = {
+                          ...editingOrder,
+                          total: recomputedTotal,
+                          updatedAt: new Date().toISOString(),
+                        };
+                        await onUpdateOrder(nextOrder);
+                        setEditingOrder(null);
+                        setOrderSavedMsg(
+                          `Factura ${nextOrder.orderNumber} actualizada (${formatCurrency(nextOrder.total)}).`
+                        );
+                      }}
+                      data-testid="admin-order-edit-form"
+                      className="rounded-2xl bg-white border border-[#3B2D26]/15 p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-editorial text-xl text-[#3B2D26]">
+                          Editar Factura · {editingOrder.orderNumber}
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setEditingOrder(null)}
+                          className="text-xs font-medium text-[#766257] underline cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Tipo de factura
+                          </label>
+                          <select
+                            value={editingOrder.billingType}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o
+                                  ? {
+                                      ...o,
+                                      billingType: e.target.value as OrderInvoice['billingType'],
+                                    }
+                                  : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          >
+                            <option value="consumidor-final">Consumidor Final</option>
+                            <option value="datos-factura">Con Datos / RUC / Cédula</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Cliente / Razón Social
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="admin-order-edit-name"
+                            value={editingOrder.customerName}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, customerName: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Cédula / RUC
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.taxId}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, taxId: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs font-mono-tabular text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Teléfono
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.phone}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, phone: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs font-mono-tabular text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Correo electrónico
+                          </label>
+                          <input
+                            type="email"
+                            value={editingOrder.email}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, email: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Ciudad
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.city}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, city: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Dirección de entrega
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.address}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, address: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Referencia
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.reference}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, reference: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Método de pago
+                          </label>
+                          <select
+                            value={editingOrder.paymentMethod}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o
+                                  ? {
+                                      ...o,
+                                      paymentMethod: e.target.value as PaymentMethod,
+                                    }
+                                  : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          >
+                            <option value="transferencia">Transferencia Bancaria</option>
+                            <option value="tarjeta">Tarjeta / Link de Pago</option>
+                            <option value="contraentrega">Pago Contra Entrega</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Estado
+                          </label>
+                          <select
+                            value={editingOrder.status}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, status: e.target.value as OrderStatus } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          >
+                            {ORDER_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Descuento (USD)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            value={editingOrder.discountAmount}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o
+                                  ? {
+                                      ...o,
+                                      discountAmount: Math.max(
+                                        0,
+                                        parseFloat(e.target.value) || 0
+                                      ),
+                                    }
+                                  : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs font-mono-tabular text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Costo de envío (USD)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            data-testid="admin-order-edit-shipping"
+                            value={editingOrder.shippingCost}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o
+                                  ? {
+                                      ...o,
+                                      shippingCost: Math.max(
+                                        0,
+                                        parseFloat(e.target.value) || 0
+                                      ),
+                                    }
+                                  : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs font-mono-tabular text-[#3B2D26]"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-[#5D4C42] mb-1">
+                            Dedicatoria / Nota de regalo
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrder.giftNote}
+                            onChange={(e) =>
+                              setEditingOrder((o) =>
+                                o ? { ...o, giftNote: e.target.value } : o
+                              )
+                            }
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
+                      </div>
+
+                      {editingOrder.transferReceiptUrl && (
+                        <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/10 p-3 space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5E755F]">
+                            Comprobante de transferencia adjuntado
+                          </p>
+                          <img
+                            src={editingOrder.transferReceiptUrl}
+                            alt="Comprobante adjuntado"
+                            className="max-h-36 rounded-lg border border-[#3B2D26]/10 bg-white object-contain"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#3B2D26]/10">
+                        <p className="text-xs text-[#5D4C42] font-mono-tabular">
+                          Nuevo total calculado:{' '}
+                          <strong className="text-[#1C1613] text-sm">
+                            {formatCurrency(
+                              Math.max(
+                                0,
+                                editingOrder.subtotal -
+                                  editingOrder.discountAmount +
+                                  editingOrder.shippingCost
+                              )
+                            )}
+                          </strong>
+                        </p>
+                        <button
+                          type="submit"
+                          data-testid="admin-order-save-btn"
+                          className="rounded-xl bg-[#3B2D26] px-5 py-2 text-xs font-medium text-[#FBF8F3] hover:bg-[#4F3D34] cursor-pointer"
+                        >
+                          Guardar factura actualizada
+                        </button>
+                      </div>
+                    </form>
                   ) : filteredOrders.length === 0 ? (
                     <div className="rounded-2xl bg-white border border-[#3B2D26]/10 p-10 text-center text-xs text-[#766257]">
                       Aún no hay pedidos registrados en este filtro. Cuando una clienta confirme su compra en el checkout oficial aparecerá aquí automáticamente.
@@ -1417,7 +1829,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           data-testid={`admin-order-${order.orderNumber}`}
                           className="rounded-xl bg-white border border-[#3B2D26]/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                         >
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono-tabular text-sm font-semibold text-[#3B2D26]">
                                 {order.orderNumber}
@@ -1430,6 +1842,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                   Cupón {order.couponCode}
                                 </span>
                               )}
+                              {order.paymentMethod === 'transferencia' &&
+                                order.transferReceiptUrl && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-[#EBF3EC] px-2 py-0.5 text-[11px] font-medium text-[#5E755F]">
+                                    <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                                    Comprobante adjunto
+                                  </span>
+                                )}
                             </div>
                             <p className="text-xs text-[#3B2D26]">
                               <strong>{order.customerName}</strong> · RUC/CI: {order.taxId} · {order.city}
@@ -1441,8 +1860,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </p>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-3 shrink-0">
-                            <span className="font-mono-tabular text-base font-semibold text-[#3B2D26]">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <span className="font-mono-tabular text-base font-semibold text-[#3B2D26] mr-1">
                               {formatCurrency(order.total)}
                             </span>
 
@@ -1466,11 +1885,35 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                             <button
                               type="button"
+                              onClick={() => {
+                                setOrderSavedMsg('');
+                                setEditingOrder({ ...order });
+                              }}
+                              data-testid={`admin-edit-order-${order.orderNumber}`}
+                              aria-label={`Editar factura ${order.orderNumber}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#3B2D26]/20 bg-white px-2.5 py-1.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Editar</span>
+                            </button>
+
+                            <button
+                              type="button"
                               onClick={() => setPreviewOrder(order)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#3B2D26]/20 bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#3B2D26]/20 bg-white px-2.5 py-1.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Factura</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteOrder(order.id)}
+                              data-testid={`admin-delete-order-${order.orderNumber}`}
+                              aria-label={`Eliminar pedido ${order.orderNumber}`}
+                              className="p-1.5 rounded-lg text-[#766257] hover:text-[#9E3F35] hover:bg-[#F5EFE6] cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                           </div>
                         </div>
@@ -1777,6 +2220,51 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           setStoreDraft((s) => ({
                             ...s,
                             heroSubheadline: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-promo-banner"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Banner promocional superior (opcional, aparece arriba del menú)
+                      </label>
+                      <input
+                        id="cfg-promo-banner"
+                        data-testid="admin-promo-banner-input"
+                        type="text"
+                        value={storeDraft.promoBanner ?? ''}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            promoBanner: e.target.value,
+                          }))
+                        }
+                        placeholder="Ej: Envío asegurado a todo Ecuador · Algodón orgánico certificado"
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-editorial-quote"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Frase editorial en pie de página
+                      </label>
+                      <input
+                        id="cfg-editorial-quote"
+                        data-testid="admin-editorial-quote-input"
+                        type="text"
+                        value={storeDraft.editorialQuote}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            editorialQuote: e.target.value,
                           }))
                         }
                         className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
