@@ -47,6 +47,44 @@
           "type": "array",
           "description": "Lista acotada (máx 10) de redes sociales configuradas por el administrador."
         },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Logo oficial de Babysolecito (ruta local o imagen comprimida)."
+        },
+        "heroImageUrl": {
+          "type": "string",
+          "maxLength": 450000,
+          "description": "Fotografía editorial principal de portada."
+        },
+        "shippingCost": {
+          "type": "number",
+          "description": "Costo estándar de envío nacional en USD."
+        },
+        "businessRuc": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "RUC o identificación fiscal del comercio para facturas."
+        },
+        "businessAddress": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Dirección comercial para encabezado de factura."
+        },
+        "bankDetails": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Datos bancarios para transferencias."
+        },
+        "shippingPolicy": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Política editable de envíos y cambios."
+        },
+        "coupons": {
+          "type": "array",
+          "description": "Lista acotada (máx 15) de cupones promocionales activos."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -62,6 +100,14 @@
         "welcomeDiscountPercent",
         "promoBanner",
         "socialLinks",
+        "logoUrl",
+        "heroImageUrl",
+        "shippingCost",
+        "businessRuc",
+        "businessAddress",
+        "bankDetails",
+        "shippingPolicy",
+        "coupons",
         "updatedAt"
       ]
     },
@@ -119,7 +165,15 @@
         },
         "price": {
           "type": "number",
-          "description": "Precio en USD mayor a 0."
+          "description": "Precio actual en USD mayor a 0."
+        },
+        "compareAtPrice": {
+          "type": "number",
+          "description": "Precio anterior tachado en USD (0 si no aplica)."
+        },
+        "costPrice": {
+          "type": "number",
+          "description": "Costo estimado en USD para margen CEO."
         },
         "description": {
           "type": "string",
@@ -134,7 +188,11 @@
         },
         "sizes": {
           "type": "array",
-          "description": "Tallas disponibles (1 a 5 tallas válidas)."
+          "description": "Tallas disponibles."
+        },
+        "stockBySize": {
+          "type": "object",
+          "description": "Inventario disponible por talla."
         },
         "fabricDetail": {
           "type": "string",
@@ -153,6 +211,12 @@
           "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Color hexadecimal de la prenda."
+        },
+        "colorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Nombre legible del color."
         },
         "garmentPattern": {
           "type": "string",
@@ -175,14 +239,156 @@
         "collectionId",
         "gender",
         "price",
+        "compareAtPrice",
+        "costPrice",
         "description",
         "imageUrl",
         "sizes",
+        "stockBySize",
         "fabricDetail",
         "garmentType",
         "garmentColor",
+        "colorName",
         "garmentPattern",
         "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "OrderInvoice": {
+      "title": "OrderInvoice",
+      "description": "Pedido y factura oficial generada desde el checkout de Babysolecito.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único de la factura."
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "description": "Número oficial de orden (BS-2026-XXXX)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pendiente", "Pagado", "Enviado", "Entregado", "Cancelado"],
+          "description": "Estado comercial del pedido."
+        },
+        "billingType": {
+          "type": "string",
+          "enum": ["consumidor-final", "datos-factura"],
+          "description": "Modalidad fiscal elegida por el cliente."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nombre completo o Razón Social."
+        },
+        "taxId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Cédula, RUC o 9999999999999."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Correo electrónico de facturación."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "description": "Teléfono WhatsApp del cliente."
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Ciudad o provincia de entrega."
+        },
+        "address": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 240,
+          "description": "Dirección exacta de entrega."
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Referencia de entrega."
+        },
+        "giftNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Nota o dedicatoria de regalo."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["transferencia", "tarjeta", "contraentrega"],
+          "description": "Método de pago seleccionado."
+        },
+        "couponCode": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Código promocional aplicado."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Subtotal del pedido."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Monto total descontado."
+        },
+        "shippingCost": {
+          "type": "number",
+          "description": "Costo de envío aplicado."
+        },
+        "total": {
+          "type": "number",
+          "description": "Total final a pagar."
+        },
+        "items": {
+          "type": "array",
+          "description": "Artículos facturados (máx 30 líneas)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización en servidor."
+        }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "status",
+        "billingType",
+        "customerName",
+        "taxId",
+        "email",
+        "phone",
+        "city",
+        "address",
+        "reference",
+        "giftNote",
+        "paymentMethod",
+        "couponCode",
+        "subtotal",
+        "discountAmount",
+        "shippingCost",
+        "total",
+        "items",
+        "createdAt",
         "updatedAt"
       ]
     },
@@ -218,6 +424,10 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Catálogo individual de prendas de Babysolecito."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderInvoice" },
+      "description": "Facturas y pedidos confirmados por los clientes (PII restringida al administrador)."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

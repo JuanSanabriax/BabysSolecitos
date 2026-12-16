@@ -5,12 +5,12 @@
     --bs-bg: #FBF8F3;
     --bs-surface: #FFFFFF;
     --bs-surface-warm: #F5EFE6;
-    --bs-ink: #3B2D26;
-    --bs-ink-muted: #766257;
+    --bs-ink: #1E1713;
+    --bs-ink-muted: #6B5B51;
     --bs-accent: #E6C79C;
     --bs-accent-deep: #B88B4E;
     --bs-accent-soft: #F5DFD0;
-    --bs-border: rgba(59, 45, 38, 0.11);
+    --bs-border: rgba(30, 23, 19, 0.11);
   }
 
   html {
@@ -24,7 +24,7 @@
     overflow-x: hidden;
     background-color: var(--bs-bg);
     color: var(--bs-ink);
-    transition: background-color 600ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 400ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 }
 
@@ -55,5 +55,31 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Official Clean White Sheet Print Styles for Invoice PDF Export */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  #official-invoice-print,
+  #official-invoice-print * {
+    visibility: visible !important;
+  }
+  #official-invoice-print {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 24px !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
   }
 }

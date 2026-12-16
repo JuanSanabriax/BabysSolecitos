@@ -19,14 +19,25 @@ export const DECORATIVE_PHOTOS: Array<{
 
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
   storeName: 'Babysolecito',
-  heroHeadline: 'Como un rayito de sol sobre su piel recién llegada.',
+  heroHeadline: 'Ropa orgánica de algodón para bebé',
   heroSubheadline:
-    'Prendas suaves e hipoalergénicas confeccionadas con delicadeza para guardar la ternura de sus primeros meses.',
+    'Bodies, enteritos y conjuntos hipoalergénicos de 0 a 24 meses · Hasta 20% OFF',
   editorialQuote:
     'Cada fibra respira con suavidad natural para cuidar los abrazos, las siestas al sol y los recuerdos que quedan para siempre.',
   whatsappNumber: '0993167765',
   welcomeDiscountPercent: 0,
   promoBanner: '',
+  logoUrl: '/assets/babysolecito-sun-boutique.jpg',
+  heroImageUrl:
+    '/assets/aistudio/WhatsApp_Image_2026-12-14_at_10.41.25_PM__4__225c18df.jpeg',
+  shippingCost: 3.5,
+  businessRuc: '0999999999001',
+  businessAddress: 'Guayaquil, Ecuador · Envíos a todo el país',
+  bankDetails:
+    'Banco Pichincha · Cuenta de Ahorros · N° 2200000000 · Titular: Babysolecito',
+  shippingPolicy:
+    'Envíos asegurados en 24-48h a todo el país. Cambios sin costo por talla dentro de los primeros 7 días con etiqueta intacta.',
+  coupons: [{ code: 'MAMA10', discountPercent: 10, active: true }],
   socialLinks: [],
   adminPin: '2026',
 };

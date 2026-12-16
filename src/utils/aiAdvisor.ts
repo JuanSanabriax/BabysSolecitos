@@ -1,5 +1,12 @@
-import type { CollectionId, Product, StoreConfig } from '../types';
+import type {
+  BabySize,
+  CollectionId,
+  GarmentType3D,
+  Product,
+  StoreConfig,
+} from '../types';
 import { getCollectionById } from '../data/collections';
+import { formatCurrency, getEffectivePricing, inferColorName } from './commerce';
 
 export function recommendSizeFromMessage(message: string): string | null {
   const lower = message.toLowerCase();
@@ -14,7 +21,9 @@ export function recommendSizeFromMessage(message: string): string | null {
     return '18-24M';
   }
 
-  if (/reci[eé]n\s*nacid|newborn|cl[ií]nica|0\s*a\s*3|1\s*mes|2\s*meses/.test(lower)) {
+  if (
+    /reci[eé]n\s*nacid|newborn|cl[ií]nica|0\s*a\s*3|1\s*mes|2\s*meses/.test(lower)
+  ) {
     return '0-3M';
   }
 
@@ -31,6 +40,53 @@ export function recommendSizeFromMessage(message: string): string | null {
   return null;
 }
 
+function searchCatalogMatches(userMessage: string, products: Product[]): Product[] {
+  const tokens = userMessage
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
+
+  const stopWords = new Set([
+    'hola',
+    'busco',
+    'tienen',
+    'para',
+    'bebe',
+    'bebes',
+    'ropa',
+    'quiero',
+    'precio',
+    'cuanto',
+    'cuesta',
+    'como',
+    'sobre',
+    'esta',
+    'talla',
+  ]);
+
+  const keywords = tokens.filter((t) => !stopWords.has(t));
+  if (keywords.length === 0) return [];
+
+  const scored = products
+    .map((p) => {
+      const haystack = `${p.name} ${p.garmentType} ${p.gender} ${p.fabricDetail} ${p.description} ${inferColorName(p.garmentColor, p.colorName)}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const hits = keywords.reduce(
+        (count, kw) => (haystack.includes(kw) ? count + 1 : count),
+        0
+      );
+      return { product: p, hits };
+    })
+    .filter((item) => item.hits > 0)
+    .sort((a, b) => b.hits - a.hits);
+
+  return scored.slice(0, 3).map((s) => s.product);
+}
+
 export function generateLocalAdvisorReply(
   userMessage: string,
   products: Product[],
@@ -41,42 +97,65 @@ export function generateLocalAdvisorReply(
 
   if (size) {
     const matching = products
-      .filter((p) => p.sizes.includes(size as Product['sizes'][number]))
+      .filter((p) => p.sizes.includes(size as BabySize))
       .slice(0, 2);
     const names =
       matching.length > 0
-        ? matching.map((m) => `"${m.name}"`).join(' o ')
+        ? matching
+            .map(
+              (m) =>
+                `"${m.name}" (${formatCurrency(getEffectivePricing(m).currentPrice)})`
+            )
+            .join(' o ')
         : 'nuestros enteritos y bodies envolventes';
 
-    return `Por la edad o peso que me compartes, la talla ideal es ${size} para que tenga espacio cómodo sin perder suavidad. Nuestra tela orgánica cede con delicadeza; te recomiendo mirar ${names} en esa talla.`;
+    return `Por la edad o peso que me compartes, la talla ideal es ${size} para que tenga espacio cómodo y libre movimiento. Nuestra tela de algodón orgánico cede con suavidad; te recomiendo ver ${names} en talla ${size}.`;
   }
 
-  if (
-    /tela|algod[oó]n|suav|alerg|sensible|piel|lavar|cuidado/.test(lower)
-  ) {
-    return 'Todas nuestras prendas están confeccionadas en algodón orgánico hipoalergénico de fibra extra suave, libre de químicos agresivos. Respira de forma natural sobre la piel del recién nacido y se mantiene delicada con cada lavado en ciclo suave.';
+  if (/gu[ií]a|medid|cm|estatura|altura|peso/.test(lower)) {
+    return 'Nuestra guía oficial Babysolecito: 0-3M (hasta 5.5 kg / 56-62 cm), 3-6M (5.5-7.5 kg / 62-68 cm), 6-9M (7.5-9 kg / 68-74 cm), 9-12M (9-10.5 kg / 74-80 cm), 12-18M (10.5-12 kg / 80-86 cm) y 18-24M (12-14 kg / 86-92 cm). Si dudas entre dos tallas, te sugerimos elegir la más amplia.';
+  }
+
+  if (/tela|algod[oó]n|suav|alerg|sensible|piel|lavar|cuidado|planch/.test(lower)) {
+    return 'Todas nuestras prendas están confeccionadas en algodón orgánico hipoalergénico certificado. Lávalas en ciclo delicado con agua fría (máx. 30 °C) y jabón neutro para bebé, sin blanqueadores; así conservan su suavidad desde el primer abrazo.';
+  }
+
+  if (/env[ií]o|entreg|demor|cambio|devoluci|garant/.test(lower)) {
+    return `${config.shippingPolicy} El costo estándar de envío asegurado es ${formatCurrency(config.shippingCost)} en todo el país y al confirmar tu compra recibes tu número de orden oficial y factura imprimible al instante.`;
+  }
+
+  if (/pago|transfer|tarjeta|efectivo|banco|factur|ruc|cup[oó]n|descuento/.test(lower)) {
+    const activeCoupons = (config.coupons ?? []).filter((c) => c.active);
+    const couponMsg =
+      activeCoupons.length > 0
+        ? ` Puedes aplicar el cupón ${activeCoupons[0].code} (${activeCoupons[0].discountPercent}% OFF) en tu bolsa.`
+        : '';
+    const welcomeMsg =
+      config.welcomeDiscountPercent > 0
+        ? ` Tienes ${config.welcomeDiscountPercent}% de descuento automático activo.`
+        : '';
+    return `Aceptamos transferencia bancaria (${config.bankDetails}), tarjeta/link de pago y pago contra entrega, con opción de factura a Consumidor Final o con Cédula/RUC.${welcomeMsg}${couponMsg}`;
   }
 
   if (/regal|baby\s*shower|nacimiento|cl[ií]nica|ajuar|dedicatoria/.test(lower)) {
     const giftItem =
       products.find((p) => p.garmentType === 'abrigo' || p.garmentType === 'vestido') ??
       products[0];
-    const discountNote =
-      config.welcomeDiscountPercent > 0
-        ? ` y aprovechar nuestro ${config.welcomeDiscountPercent}% de descuento activo`
-        : '';
-    return `Para un obsequio especial te sugiero "${giftItem?.name ?? 'Vestido Body Tul Lazo Dorado'}" ($10.00) de nuestro catálogo. Al tocar "Finalizar compra" puedes agregar una nota personalizada${discountNote}.`;
+    return `Para un regalo inolvidable te sugiero "${giftItem?.name ?? 'Vestido Body Tul Lazo Dorado'}" (${formatCurrency(giftItem?.price ?? 10)}). En la bolsa puedes añadir una nota de dedicatoria sin costo adicional y enviar tu pedido en 1 clic.`;
   }
 
-  if (/env[ií]o|whatsapp|pago|descuento|promoci|precio/.test(lower)) {
-    const promoNote =
-      config.welcomeDiscountPercent > 0
-        ? ` Actualmente tenemos un ${config.welcomeDiscountPercent}% de descuento automático en el carrito.`
-        : '';
-    return `Toda la ropa del stock está a $10.00 cada prenda.${promoNote} Cuando estés lista, toca el botón "Finalizar compra" y coordinamos contigo envío y pago por WhatsApp al instante.`;
+  const matches = searchCatalogMatches(userMessage, products);
+  if (matches.length > 0) {
+    const summary = matches
+      .map(
+        (m) =>
+          `• ${m.name} (${formatCurrency(getEffectivePricing(m).currentPrice)}, tallas ${m.sizes.join(', ')})`
+      )
+      .join(' ');
+    return `¡Encontré estas opciones preciosas en el catálogo actual de ${config.storeName}! ${summary}. Toca cualquier tarjeta para ver colores, guía de tallas y añadirla a tu bolsa.`;
   }
 
-  return `¡Hola mamá! Soy tu asesora de ${config.storeName}. Cuéntame cuántos meses tiene o cuánto pesa tu bebé y te recomiendo la talla exacta, o dime si buscas un ajuar de recién nacido, tela para piel sensible o un detalle especial.`;
+  return `¡Hola mamá! Soy tu asesora de ${config.storeName}. Puedo ayudarte con la talla exacta según edad o peso, cuidados del algodón orgánico, envíos (${formatCurrency(config.shippingCost)}), formas de pago, facturación o buscar cualquier prenda del catálogo.`;
 }
 
 export function generateLocalProductDescription(params: {
@@ -88,5 +167,72 @@ export function generateLocalProductDescription(params: {
   const name = params.name.trim() || 'Esta prenda';
   const fabric = params.fabricDetail?.trim() || 'algodón orgánico suave';
 
-  return `${name} está confeccionada en ${fabric} de tacto sedoso e hipoalergénico, pensada para abrazar la piel del recién nacido como un suave rayito de sol. Inspirada en la colección ${collection.name.toLowerCase()}, acompaña cada siesta y primer abrazo con total frescura y ternura.`;
+  return `${name} está confeccionada en ${fabric} hipoalergénico de tacto sedoso, pensado para cuidar la piel delicada del bebé todo el día. Parte de la línea ${collection.name.toLowerCase()}, ofrece costuras suaves y calce cómodo para cada siesta y primer abrazo.`;
+}
+
+export interface ProductOptimizationSuggestion {
+  description: string;
+  fabricDetail: string;
+  colorName: string;
+  suggestedPrice: number;
+  suggestedCompareAtPrice: number;
+  suggestedCostPrice: number;
+  marginPercent: number;
+  recommendedSizes: BabySize[];
+  stockBySize: Partial<Record<BabySize, number>>;
+}
+
+export function generateLocalProductOptimization(params: {
+  name: string;
+  collectionId: CollectionId;
+  garmentType?: GarmentType3D;
+  garmentColor?: string;
+  currentPrice?: number;
+  fabricDetail?: string;
+}): ProductOptimizationSuggestion {
+  const name = params.name.trim() || 'Prenda Orgánica Babysolecito';
+  const lower = name.toLowerCase();
+  const basePrice =
+    params.currentPrice && params.currentPrice > 0
+      ? Number(params.currentPrice)
+      : /abrigo|vestido|conjunto/.test(lower)
+      ? 14
+      : 10;
+
+  const suggestedPrice = Math.round(basePrice * 100) / 100;
+  const suggestedCompareAtPrice =
+    Math.round(suggestedPrice * 1.25 * 100) / 100;
+  const suggestedCostPrice = Math.round(suggestedPrice * 0.45 * 100) / 100;
+  const marginPercent = Math.round(
+    ((suggestedPrice - suggestedCostPrice) / suggestedPrice) * 100
+  );
+
+  const recommendedSizes: BabySize[] =
+    /recien|newborn|clinica/.test(lower)
+      ? ['0-3M', '3-6M', '6-9M']
+      : ['0-3M', '3-6M', '6-9M', '9-12M', '12-18M'];
+
+  const stockBySize: Partial<Record<BabySize, number>> = {};
+  recommendedSizes.forEach((s, idx) => {
+    stockBySize[s] = idx < 2 ? 8 : 5;
+  });
+
+  const fabricDetail =
+    params.fabricDetail?.trim() || '100% Algodón Orgánico Certificado';
+
+  return {
+    description: generateLocalProductDescription({
+      name,
+      collectionId: params.collectionId,
+      fabricDetail,
+    }),
+    fabricDetail,
+    colorName: inferColorName(params.garmentColor ?? '#F5EFE2'),
+    suggestedPrice,
+    suggestedCompareAtPrice,
+    suggestedCostPrice,
+    marginPercent,
+    recommendedSizes,
+    stockBySize,
+  };
 }

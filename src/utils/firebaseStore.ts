@@ -10,8 +10,10 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
+  type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
@@ -21,13 +23,17 @@ import type {
   CollectionId,
   GarmentPattern3D,
   GarmentType3D,
+  OrderInvoice,
+  OrderStatus,
   Product,
+  PromoCoupon,
   SocialLink,
   SocialPlatform,
   StoreConfig,
 } from '../types';
 import { ALL_BABY_SIZES } from '../types';
-import { normalizeHexColor, normalizeSocialUrl } from './commerce';
+import { DEFAULT_STORE_CONFIG } from '../data/defaultStore';
+import { inferColorName, normalizeHexColor, normalizeSocialUrl } from './commerce';
 
 const VALID_COLLECTIONS = new Set<CollectionId>([
   'rayito-de-sol',
@@ -57,6 +63,13 @@ const VALID_PLATFORMS = new Set<SocialPlatform>([
   'youtube',
   'web',
 ]);
+const VALID_ORDER_STATUSES = new Set<OrderStatus>([
+  'Pendiente',
+  'Pagado',
+  'Enviado',
+  'Entregado',
+  'Cancelado',
+]);
 
 function sanitizeSocialLinks(links: unknown): SocialLink[] {
   if (!Array.isArray(links)) return [];
@@ -78,12 +91,68 @@ function sanitizeSocialLinks(links: unknown): SocialLink[] {
   return result;
 }
 
+function sanitizeCoupons(coupons: unknown): PromoCoupon[] {
+  if (!Array.isArray(coupons)) return DEFAULT_STORE_CONFIG.coupons;
+  const result: PromoCoupon[] = [];
+  for (const item of coupons.slice(0, 15)) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Partial<PromoCoupon>;
+    const code = String(raw.code ?? '').trim().toUpperCase().slice(0, 24);
+    if (!code) continue;
+    result.push({
+      code,
+      discountPercent: Math.min(
+        Math.max(1, Math.round(Number(raw.discountPercent) || 10)),
+        90
+      ),
+      active: Boolean(raw.active ?? true),
+    });
+  }
+  return result;
+}
+
+function sanitizeStockBySize(
+  rawStock: unknown,
+  sizes: BabySize[]
+): Partial<Record<BabySize, number>> {
+  const result: Partial<Record<BabySize, number>> = {};
+  if (rawStock && typeof rawStock === 'object') {
+    const map = rawStock as Record<string, unknown>;
+    for (const s of ALL_BABY_SIZES) {
+      if (typeof map[s] === 'number' && Number.isFinite(map[s])) {
+        result[s] = Math.min(999, Math.max(0, Math.round(map[s] as number)));
+      }
+    }
+  }
+  if (Object.keys(result).length === 0) {
+    for (const s of sizes) {
+      result[s] = 6;
+    }
+  }
+  return result;
+}
+
 function sanitizeProductPayload(product: Product, sortOrder: number) {
   const cleanSizes = product.sizes.filter((s): s is BabySize =>
     ALL_BABY_SIZES.includes(s)
   );
-  const safeId = product.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128) || 'prenda';
+  const finalSizes: BabySize[] =
+    cleanSizes.length > 0 ? cleanSizes.slice(0, 7) : ['0-3M', '3-6M'];
+  const safeId =
+    product.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128) || 'prenda';
   const safeDesc = product.description.trim();
+  const safePrice = Math.min(Math.max(0.5, Number(product.price) || 10), 10000);
+  const safeCompare =
+    typeof product.compareAtPrice === 'number' &&
+    product.compareAtPrice > safePrice
+      ? Math.min(10000, Math.round(product.compareAtPrice * 100) / 100)
+      : 0;
+  const safeCost =
+    typeof product.costPrice === 'number' && product.costPrice >= 0
+      ? Math.min(10000, Math.round(product.costPrice * 100) / 100)
+      : 0;
+  const garmentColor = normalizeHexColor(product.garmentColor, '#DFBC87');
+
   return {
     id: safeId,
     name: product.name.trim().slice(0, 120) || 'Prenda Babysolecito',
@@ -91,20 +160,24 @@ function sanitizeProductPayload(product: Product, sortOrder: number) {
       ? product.collectionId
       : 'rayito-de-sol',
     gender: VALID_GENDERS.has(product.gender) ? product.gender : 'unisex',
-    price: Math.min(Math.max(0.5, Number(product.price) || 10), 10000),
-    description:
-      (safeDesc.length >= 8 ? safeDesc : `${safeDesc} Algodón suave para bebé.`.trim()).slice(
-        0,
-        600
-      ),
+    price: safePrice,
+    compareAtPrice: safeCompare,
+    costPrice: safeCost,
+    description: (
+      safeDesc.length >= 8
+        ? safeDesc
+        : `${safeDesc} Algodón suave para bebé.`.trim()
+    ).slice(0, 600),
     imageUrl: String(product.imageUrl ?? '').slice(0, 450000),
-    sizes: cleanSizes.length > 0 ? cleanSizes.slice(0, 5) : ['0-3M', '3-6M'],
+    sizes: finalSizes,
+    stockBySize: sanitizeStockBySize(product.stockBySize, finalSizes),
     fabricDetail:
       product.fabricDetail.trim().slice(0, 120) || '100% Algodón Suave Orgánico',
     garmentType: VALID_GARMENT_TYPES.has(product.garmentType)
       ? product.garmentType
       : 'enterito',
-    garmentColor: normalizeHexColor(product.garmentColor, '#DFBC87'),
+    garmentColor,
+    colorName: inferColorName(garmentColor, product.colorName).slice(0, 40),
     garmentPattern: VALID_PATTERNS.has(product.garmentPattern)
       ? product.garmentPattern
       : 'liso',
@@ -119,15 +192,45 @@ function sanitizeStorePublicPayload(config: StoreConfig) {
     storeName: config.storeName.trim().slice(0, 80) || 'Babysolecito',
     heroHeadline:
       config.heroHeadline.trim().slice(0, 240) ||
-      'Como un rayito de sol sobre su piel recién llegada.',
+      DEFAULT_STORE_CONFIG.heroHeadline,
     heroSubheadline: config.heroSubheadline.trim().slice(0, 400),
     editorialQuote: config.editorialQuote.trim().slice(0, 400),
-    whatsappNumber: (cleanPhone.length >= 7 ? cleanPhone : '0993167765').slice(0, 24),
+    whatsappNumber: (cleanPhone.length >= 7 ? cleanPhone : '0993167765').slice(
+      0,
+      24
+    ),
     welcomeDiscountPercent: Math.min(
       Math.max(0, Math.round(Number(config.welcomeDiscountPercent) || 0)),
       90
     ),
     promoBanner: (config.promoBanner ?? '').trim().slice(0, 200),
+    logoUrl: String(
+      config.logoUrl || DEFAULT_STORE_CONFIG.logoUrl
+    ).slice(0, 300000),
+    heroImageUrl: String(
+      config.heroImageUrl || DEFAULT_STORE_CONFIG.heroImageUrl
+    ).slice(0, 450000),
+    shippingCost: Math.min(
+      Math.max(0, Math.round((Number(config.shippingCost) || 0) * 100) / 100),
+      500
+    ),
+    businessRuc: (config.businessRuc ?? DEFAULT_STORE_CONFIG.businessRuc)
+      .trim()
+      .slice(0, 32),
+    businessAddress: (
+      config.businessAddress ?? DEFAULT_STORE_CONFIG.businessAddress
+    )
+      .trim()
+      .slice(0, 200),
+    bankDetails: (config.bankDetails ?? DEFAULT_STORE_CONFIG.bankDetails)
+      .trim()
+      .slice(0, 400),
+    shippingPolicy: (
+      config.shippingPolicy ?? DEFAULT_STORE_CONFIG.shippingPolicy
+    )
+      .trim()
+      .slice(0, 400),
+    coupons: sanitizeCoupons(config.coupons),
     socialLinks: sanitizeSocialLinks(config.socialLinks),
     updatedAt: serverTimestamp(),
   };
@@ -143,19 +246,61 @@ export function subscribePublicStore(handlers: {
     (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
+      const rawHeadline = String(
+        data.heroHeadline ?? DEFAULT_STORE_CONFIG.heroHeadline
+      );
+      const rawSub = String(
+        data.heroSubheadline ?? DEFAULT_STORE_CONFIG.heroSubheadline
+      );
+      const heroHeadline =
+        rawHeadline === 'Como un rayito de sol sobre su piel recién llegada.'
+          ? DEFAULT_STORE_CONFIG.heroHeadline
+          : rawHeadline;
+      const heroSubheadline =
+        rawSub ===
+        'Prendas suaves e hipoalergénicas confeccionadas con delicadeza para guardar la ternura de sus primeros meses.'
+          ? DEFAULT_STORE_CONFIG.heroSubheadline
+          : rawSub;
+
       handlers.onConfig({
         storeName: String(data.storeName ?? 'Babysolecito'),
-        heroHeadline: String(
-          data.heroHeadline ?? 'Como un rayito de sol sobre su piel recién llegada.'
+        heroHeadline,
+        heroSubheadline,
+        editorialQuote: String(
+          data.editorialQuote ?? DEFAULT_STORE_CONFIG.editorialQuote
         ),
-        heroSubheadline: String(data.heroSubheadline ?? ''),
-        editorialQuote: String(data.editorialQuote ?? ''),
         whatsappNumber: String(data.whatsappNumber ?? '0993167765'),
         welcomeDiscountPercent:
           typeof data.welcomeDiscountPercent === 'number'
             ? data.welcomeDiscountPercent
             : 0,
         promoBanner: String(data.promoBanner ?? ''),
+        logoUrl:
+          !data.logoUrl ||
+          data.logoUrl === '/assets/babysolecito-logo.jpg' ||
+          data.logoUrl === '/assets/babysolecito-sun-logo.jpg'
+            ? DEFAULT_STORE_CONFIG.logoUrl
+            : String(data.logoUrl),
+        heroImageUrl: String(
+          data.heroImageUrl || DEFAULT_STORE_CONFIG.heroImageUrl
+        ),
+        shippingCost:
+          typeof data.shippingCost === 'number'
+            ? data.shippingCost
+            : DEFAULT_STORE_CONFIG.shippingCost,
+        businessRuc: String(
+          data.businessRuc || DEFAULT_STORE_CONFIG.businessRuc
+        ),
+        businessAddress: String(
+          data.businessAddress || DEFAULT_STORE_CONFIG.businessAddress
+        ),
+        bankDetails: String(
+          data.bankDetails || DEFAULT_STORE_CONFIG.bankDetails
+        ),
+        shippingPolicy: String(
+          data.shippingPolicy || DEFAULT_STORE_CONFIG.shippingPolicy
+        ),
+        coupons: sanitizeCoupons(data.coupons),
         socialLinks: sanitizeSocialLinks(data.socialLinks),
       });
     },
@@ -176,6 +321,13 @@ export function subscribePublicStore(handlers: {
       if (snap.empty) return;
       const items: Product[] = snap.docs.map((d) => {
         const data = d.data();
+        const garmentColor = normalizeHexColor(data.garmentColor, '#DFBC87');
+        const sizes = Array.isArray(data.sizes)
+          ? data.sizes.filter((s): s is BabySize => ALL_BABY_SIZES.includes(s))
+          : (['0-3M', '3-6M'] as BabySize[]);
+        const price = Number(data.price) > 0 ? Number(data.price) : 10;
+        const compareAtRaw = Number(data.compareAtPrice ?? 0);
+        const costRaw = Number(data.costPrice ?? 0);
         return {
           id: String(data.id ?? d.id),
           name: String(data.name ?? ''),
@@ -185,17 +337,24 @@ export function subscribePublicStore(handlers: {
           gender: VALID_GENDERS.has(data.gender)
             ? (data.gender as BabyGender)
             : 'unisex',
-          price: Number(data.price) > 0 ? Number(data.price) : 10,
+          price,
+          compareAtPrice: compareAtRaw > price ? compareAtRaw : undefined,
+          costPrice: costRaw > 0 ? costRaw : undefined,
           description: String(data.description ?? ''),
           imageUrl: String(data.imageUrl ?? ''),
-          sizes: Array.isArray(data.sizes)
-            ? data.sizes.filter((s): s is BabySize => ALL_BABY_SIZES.includes(s))
-            : ['0-3M', '3-6M'],
-          fabricDetail: String(data.fabricDetail ?? '100% Algodón Suave Orgánico'),
+          sizes: sizes.length > 0 ? sizes : ['0-3M', '3-6M'],
+          stockBySize:
+            data.stockBySize && typeof data.stockBySize === 'object'
+              ? sanitizeStockBySize(data.stockBySize, sizes)
+              : undefined,
+          fabricDetail: String(
+            data.fabricDetail ?? '100% Algodón Suave Orgánico'
+          ),
           garmentType: VALID_GARMENT_TYPES.has(data.garmentType)
             ? (data.garmentType as GarmentType3D)
             : 'enterito',
-          garmentColor: normalizeHexColor(data.garmentColor, '#DFBC87'),
+          garmentColor,
+          colorName: inferColorName(garmentColor, data.colorName),
           garmentPattern: VALID_PATTERNS.has(data.garmentPattern)
             ? (data.garmentPattern as GarmentPattern3D)
             : 'liso',
@@ -222,7 +381,9 @@ export async function fetchAdminCloudState(): Promise<{
   try {
     const [publicSnap, productsSnap, securitySnap] = await Promise.all([
       getDoc(doc(db, 'store', 'public')),
-      getDocs(query(collection(db, 'products'), where('sortOrder', '>=', 0), limit(1))),
+      getDocs(
+        query(collection(db, 'products'), where('sortOrder', '>=', 0), limit(1))
+      ),
       getDoc(doc(db, 'adminSettings', 'security')),
     ]);
     return {
@@ -237,7 +398,9 @@ export async function fetchAdminCloudState(): Promise<{
   }
 }
 
-export async function publishStoreConfigToCloud(config: StoreConfig): Promise<void> {
+export async function publishStoreConfigToCloud(
+  config: StoreConfig
+): Promise<void> {
   const publicPayload = sanitizeStorePublicPayload(config);
   const cleanPin = /^\d{4,12}$/.test(config.adminPin.trim())
     ? config.adminPin.trim()
@@ -299,5 +462,128 @@ export async function publishFullCatalogToCloud(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'products');
+  }
+}
+
+export async function createOrderInCloud(order: OrderInvoice): Promise<void> {
+  const safeId = order.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+  const path = `orders/${safeId}`;
+  // Strip base64 data URLs to obey Firestore 300-char imageUrl rule on /orders
+  const safeItems = order.items.slice(0, 50).map((item) => ({
+    productId: item.productId.slice(0, 128),
+    name: item.name.slice(0, 120),
+    size: item.size,
+    colorName: item.colorName.slice(0, 40),
+    quantity: Math.min(99, Math.max(1, Math.round(item.quantity))),
+    unitPrice: Math.max(0, Math.round(item.unitPrice * 100) / 100),
+    lineTotal: Math.max(0, Math.round(item.lineTotal * 100) / 100),
+    imageUrl: item.imageUrl.startsWith('data:')
+      ? ''
+      : item.imageUrl.slice(0, 290),
+  }));
+
+  const payload = {
+    id: safeId,
+    orderNumber: order.orderNumber.slice(0, 40),
+    status: 'Pendiente' as const,
+    billingType: order.billingType,
+    customerName: order.customerName.trim().slice(0, 120),
+    taxId: order.taxId.trim().slice(0, 32),
+    email: order.email.trim().slice(0, 120),
+    phone: order.phone.trim().slice(0, 30),
+    city: order.city.trim().slice(0, 80),
+    address: order.address.trim().slice(0, 240),
+    reference: order.reference.trim().slice(0, 200),
+    giftNote: order.giftNote.trim().slice(0, 300),
+    paymentMethod: order.paymentMethod,
+    couponCode: order.couponCode.trim().slice(0, 24),
+    subtotal: Math.max(0, Math.round(order.subtotal * 100) / 100),
+    discountAmount: Math.max(0, Math.round(order.discountAmount * 100) / 100),
+    shippingCost: Math.max(0, Math.round(order.shippingCost * 100) / 100),
+    total: Math.max(0, Math.round(order.total * 100) / 100),
+    items: safeItems,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'orders', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+function timestampToIso(value: unknown): string {
+  if (value && typeof value === 'object' && 'toDate' in value) {
+    try {
+      return (value as Timestamp).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  return typeof value === 'string' && value ? value : new Date().toISOString();
+}
+
+export async function fetchAdminOrders(): Promise<OrderInvoice[]> {
+  try {
+    const q = query(
+      collection(db, 'orders'),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id ?? d.id),
+        orderNumber: String(data.orderNumber ?? d.id),
+        status: VALID_ORDER_STATUSES.has(data.status)
+          ? (data.status as OrderStatus)
+          : 'Pendiente',
+        billingType:
+          data.billingType === 'datos-factura'
+            ? 'datos-factura'
+            : 'consumidor-final',
+        customerName: String(data.customerName ?? ''),
+        taxId: String(data.taxId ?? '9999999999999'),
+        email: String(data.email ?? ''),
+        phone: String(data.phone ?? ''),
+        city: String(data.city ?? ''),
+        address: String(data.address ?? ''),
+        reference: String(data.reference ?? ''),
+        giftNote: String(data.giftNote ?? ''),
+        paymentMethod:
+          data.paymentMethod === 'tarjeta' ||
+          data.paymentMethod === 'contraentrega'
+            ? data.paymentMethod
+            : 'transferencia',
+        couponCode: String(data.couponCode ?? ''),
+        subtotal: Number(data.subtotal ?? 0),
+        discountAmount: Number(data.discountAmount ?? 0),
+        shippingCost: Number(data.shippingCost ?? 0),
+        total: Number(data.total ?? 0),
+        items: Array.isArray(data.items) ? data.items : [],
+        createdAt: timestampToIso(data.createdAt),
+        updatedAt: timestampToIso(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'orders');
+  }
+}
+
+export async function updateOrderStatusInCloud(
+  orderId: string,
+  status: OrderStatus
+): Promise<void> {
+  const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+  const path = `orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'orders', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

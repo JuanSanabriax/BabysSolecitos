@@ -1,14 +1,11 @@
 import React from 'react';
-import { ArrowDown } from 'lucide-react';
-import { HeroTagsScene } from './three/HeroTagsScene';
+import { ArrowRight } from 'lucide-react';
 
 interface HeroSectionProps {
   storeName: string;
   headline: string;
   subheadline: string;
-  welcomeDiscountPercent: number;
-  promoBanner?: string;
-  productCount: number;
+  heroImageUrl: string;
   onEnterShop: () => void;
 }
 
@@ -16,68 +13,47 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   storeName,
   headline,
   subheadline,
-  welcomeDiscountPercent,
-  promoBanner,
-  productCount,
+  heroImageUrl,
   onEnterShop,
 }) => {
   return (
-    <section
-      id="inicio"
-      className="relative overflow-hidden border-b border-[#3B2D26]/10"
-      style={{ backgroundColor: 'var(--bs-bg)' }}
-    >
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10 sm:py-16 lg:py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
-          {/* Editorial Copy */}
-          <div className="lg:col-span-6 space-y-6 text-center lg:text-left">
-            <p className="text-xs sm:text-sm tracking-[0.14em] uppercase text-[#766257]">
-              Algodón Orgánico Suave · Hipoalergénico · 0 a 24 Meses
-            </p>
+    <section className="px-5 sm:px-10 pt-6 pb-8 mx-auto max-w-7xl">
+      <div className="relative overflow-hidden rounded-2xl min-h-[450px] sm:min-h-[540px] lg:min-h-[580px] flex items-end bg-[#2C221E]">
+        <img
+          src={
+            heroImageUrl ||
+            '/assets/aistudio/WhatsApp_Image_2026-12-14_at_10.41.25_PM__4__225c18df.jpeg'
+          }
+          alt={`${storeName} — ropa orgánica para bebé`}
+          className="absolute inset-0 w-full h-full object-cover object-center"
+        />
 
-            <h1 className="font-editorial text-4xl sm:text-5xl lg:text-[56px] leading-[1.08] font-medium text-[#3B2D26] text-balance">
-              {headline}
-            </h1>
+        {/* High-contrast Editorial Dark Scrim */}
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/10"
+          aria-hidden="true"
+        />
 
-            <p className="text-base sm:text-lg leading-relaxed text-[#766257] max-w-xl mx-auto lg:mx-0">
-              {subheadline}
-            </p>
+        {/* Single Protagonist Editorial Copy + Single Primary CTA */}
+        <div className="relative z-10 w-full p-6 sm:p-12 lg:p-14 max-w-2xl space-y-4">
+          <h1 className="font-editorial text-3xl sm:text-5xl lg:text-[54px] font-medium text-[#FBF8F3] leading-[1.08] tracking-tight">
+            {headline}
+          </h1>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-2">
-              <button
-                type="button"
-                onClick={onEnterShop}
-                className="inline-flex items-center justify-center gap-2.5 rounded-lg bg-[#3B2D26] px-7 py-3.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] transition-colors min-h-[44px] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B88B4E]"
-              >
-                <span>Explorar {productCount} prendas a $10</span>
-                <ArrowDown className="w-4 h-4" aria-hidden="true" />
-              </button>
+          <p className="text-sm sm:text-base text-white/90 leading-relaxed max-w-xl">
+            {subheadline}
+          </p>
 
-              <a
-                href="#esencia"
-                className="inline-flex items-center justify-center px-5 py-3 text-sm font-medium text-[#3B2D26] hover:text-[#A67C46] transition-colors underline underline-offset-4 min-h-[44px] whitespace-nowrap"
-              >
-                Conocer nuestra esencia
-              </a>
-            </div>
-
-            {(promoBanner?.trim() || welcomeDiscountPercent > 0) && (
-              <p className="text-xs text-[#766257] pt-1">
-                {promoBanner?.trim()
-                  ? promoBanner.trim()
-                  : `Promoción activa: ${welcomeDiscountPercent}% de descuento en tu pedido.`}
-              </p>
-            )}
-          </div>
-
-          {/* 3D Interactive Hanging Tags */}
-          <div className="lg:col-span-6 flex flex-col items-center">
-            <div className="w-full h-[360px] sm:h-[430px] lg:h-[490px] rounded-2xl border border-[#3B2D26]/10 bg-[radial-gradient(circle_at_50%_40%,#F4ECE0_0%,#E7DAC6_100%)] overflow-hidden">
-              <HeroTagsScene storeName={storeName} onEnterShop={onEnterShop} />
-            </div>
-            <p className="mt-3 text-xs text-[#766257] text-center">
-              Mueve el cursor sobre las etiquetas o arrástralas hacia abajo para descubrir el catálogo.
-            </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onEnterShop}
+              data-testid="hero-cta-collection"
+              className="inline-flex items-center gap-2.5 rounded-full bg-[#FBF8F3] px-7 py-3.5 text-sm font-medium text-[#3B2D26] hover:bg-white transition-colors min-h-[48px] shadow-md cursor-pointer"
+            >
+              <span>Ver colección</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </div>

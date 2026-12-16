@@ -1,8 +1,27 @@
-export type BabySize = '0-3M' | '3-6M' | '6-12M' | '12-18M' | '18-24M';
+export type BabySize =
+  | '0-3M'
+  | '3-6M'
+  | '6-9M'
+  | '9-12M'
+  | '6-12M'
+  | '12-18M'
+  | '18-24M';
 
 export const ALL_BABY_SIZES: BabySize[] = [
   '0-3M',
   '3-6M',
+  '6-9M',
+  '9-12M',
+  '6-12M',
+  '12-18M',
+  '18-24M',
+];
+
+export const PDP_SIZE_GRID: BabySize[] = [
+  '0-3M',
+  '3-6M',
+  '6-9M',
+  '9-12M',
   '6-12M',
   '12-18M',
   '18-24M',
@@ -67,12 +86,16 @@ export interface Product {
   collectionId: CollectionId;
   gender: BabyGender;
   price: number;
+  compareAtPrice?: number;
+  costPrice?: number;
   description: string;
   imageUrl: string;
   sizes: BabySize[];
+  stockBySize?: Partial<Record<BabySize, number>>;
   fabricDetail: string;
   garmentType: GarmentType3D;
   garmentColor: string;
+  colorName?: string;
   garmentPattern: GarmentPattern3D;
 }
 
@@ -84,11 +107,31 @@ export interface CartItem {
 
 export type SocialPlatform = 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'web';
 
-export const ALL_SOCIAL_PLATFORMS: { id: SocialPlatform; label: string; placeholder: string }[] = [
-  { id: 'instagram', label: 'Instagram', placeholder: 'https://instagram.com/tu_tienda o @tu_tienda' },
-  { id: 'tiktok', label: 'TikTok', placeholder: 'https://tiktok.com/@tu_tienda o @tu_tienda' },
-  { id: 'facebook', label: 'Facebook', placeholder: 'https://facebook.com/tu_tienda' },
-  { id: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@tu_tienda' },
+export const ALL_SOCIAL_PLATFORMS: {
+  id: SocialPlatform;
+  label: string;
+  placeholder: string;
+}[] = [
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    placeholder: 'https://instagram.com/tu_tienda o @tu_tienda',
+  },
+  {
+    id: 'tiktok',
+    label: 'TikTok',
+    placeholder: 'https://tiktok.com/@tu_tienda o @tu_tienda',
+  },
+  {
+    id: 'facebook',
+    label: 'Facebook',
+    placeholder: 'https://facebook.com/tu_tienda',
+  },
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    placeholder: 'https://youtube.com/@tu_tienda',
+  },
   { id: 'web', label: 'Sitio / Enlace', placeholder: 'https://tuweb.com' },
 ];
 
@@ -99,6 +142,12 @@ export interface SocialLink {
   url: string;
 }
 
+export interface PromoCoupon {
+  code: string;
+  discountPercent: number;
+  active: boolean;
+}
+
 export interface StoreConfig {
   storeName: string;
   heroHeadline: string;
@@ -107,13 +156,61 @@ export interface StoreConfig {
   whatsappNumber: string;
   welcomeDiscountPercent: number;
   promoBanner?: string;
+  logoUrl: string;
+  heroImageUrl: string;
+  shippingCost: number;
+  businessRuc: string;
+  businessAddress: string;
+  bankDetails: string;
+  shippingPolicy: string;
+  coupons: PromoCoupon[];
   socialLinks: SocialLink[];
   adminPin: string;
 }
 
-export interface CloudConfig {
-  supabaseUrl: string;
-  supabaseAnonKey: string;
+export type OrderStatus =
+  | 'Pendiente'
+  | 'Pagado'
+  | 'Enviado'
+  | 'Entregado'
+  | 'Cancelado';
+
+export type BillingType = 'consumidor-final' | 'datos-factura';
+export type PaymentMethod = 'transferencia' | 'tarjeta' | 'contraentrega';
+
+export interface OrderLineItem {
+  productId: string;
+  name: string;
+  size: BabySize;
+  colorName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  imageUrl: string;
+}
+
+export interface OrderInvoice {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  billingType: BillingType;
+  customerName: string;
+  taxId: string;
+  email: string;
+  phone: string;
+  city: string;
+  address: string;
+  reference: string;
+  giftNote: string;
+  paymentMethod: PaymentMethod;
+  couponCode: string;
+  subtotal: number;
+  discountAmount: number;
+  shippingCost: number;
+  total: number;
+  items: OrderLineItem[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StoreSnapshot {
@@ -128,3 +225,15 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
 }
+
+export type HeaderCategoryTab =
+  | 'todo'
+  | 'recien-nacido'
+  | 'bodies'
+  | 'conjuntos';
+
+export type CatalogSortOption =
+  | 'recent'
+  | 'price-asc'
+  | 'price-desc'
+  | 'discount-desc';

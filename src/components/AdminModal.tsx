@@ -1,15 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Cloud,
   Download,
+  FileText,
   Globe,
+  Image as ImageIcon,
   Lock,
   LogOut,
   Pencil,
   Plus,
+  Printer,
+  RefreshCw,
   Share2,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -18,16 +23,19 @@ import type { User } from 'firebase/auth';
 import { COLLECTIONS, getCollectionById } from '../data/collections';
 import {
   ALL_BABY_GENDERS,
-  ALL_BABY_SIZES,
   ALL_GARMENT_PATTERNS,
   ALL_GARMENT_TYPES,
   ALL_SOCIAL_PLATFORMS,
+  PDP_SIZE_GRID,
   type BabyGender,
   type BabySize,
   type CollectionId,
   type GarmentPattern3D,
   type GarmentType3D,
+  type OrderInvoice,
+  type OrderStatus,
   type Product,
+  type PromoCoupon,
   type SocialLink,
   type SocialPlatform,
   type StoreConfig,
@@ -35,19 +43,22 @@ import {
 } from '../types';
 import {
   formatCurrency,
+  inferColorName,
   normalizeSocialUrl,
   parseBackupJson,
   validateProductInput,
   verifyAdminPin,
 } from '../utils/commerce';
-import { requestProductDescription } from '../utils/aiClient';
+import { requestProductOptimization } from '../utils/aiClient';
 import { compressImageFile } from '../utils/imageCompress';
+import { PrintableOfficialInvoice } from './CheckoutInvoiceView';
 
 interface AdminModalProps {
   open: boolean;
   onClose: () => void;
   config: StoreConfig;
   products: Product[];
+  orders: OrderInvoice[];
   cloudUser: User | null;
   cloudBusy: boolean;
   cloudFeedback: { type: 'ok' | 'err'; text: string } | null;
@@ -57,33 +68,47 @@ interface AdminModalProps {
   onSaveStoreConfig: (next: StoreConfig) => Promise<void> | void;
   onUpsertProduct: (product: Product, isNew: boolean) => Promise<void> | void;
   onDeleteProduct: (id: string) => Promise<void> | void;
+  onUpdateOrderStatus: (orderId: string, nextStatus: OrderStatus) => Promise<void> | void;
+  onRefreshOrders: () => Promise<void>;
   onApplySnapshot: (snapshot: StoreSnapshot) => Promise<void> | void;
 }
 
-type AdminTab = 'products' | 'store' | 'social' | 'cloud';
+type AdminTab = 'products' | 'orders' | 'store' | 'social' | 'cloud';
 
 const EMPTY_FORM: Omit<Product, 'id'> = {
   name: '',
   collectionId: 'rayito-de-sol',
   gender: 'unisex',
   price: 10,
+  compareAtPrice: undefined,
+  costPrice: 4.5,
   description: '',
   imageUrl: '',
-  sizes: ['0-3M', '3-6M', '6-12M'],
+  sizes: ['0-3M', '3-6M', '6-9M', '9-12M'],
+  stockBySize: { '0-3M': 6, '3-6M': 6, '6-9M': 6, '9-12M': 6 },
   fabricDetail: '100% Algodón Suave Orgánico',
   garmentType: 'enterito',
   garmentColor: '#DFBC87',
+  colorName: 'Arena',
   garmentPattern: 'liso',
 };
 
 const QUICK_COLOR_SWATCHES = [
   '#DFBC87',
-  '#F3ECE0',
+  '#F5EFE2',
   '#EED8D4',
-  '#A4B2A0',
-  '#9EA8C8',
+  '#9EAE9D',
+  '#B0CADE',
   '#C83B3F',
-  '#2B3A54',
+  '#CBB195',
+];
+
+const ORDER_STATUSES: OrderStatus[] = [
+  'Pendiente',
+  'Pagado',
+  'Enviado',
+  'Entregado',
+  'Cancelado',
 ];
 
 export const AdminModal: React.FC<AdminModalProps> = ({
@@ -91,6 +116,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onClose,
   config,
   products,
+  orders,
   cloudUser,
   cloudBusy,
   cloudFeedback,
@@ -100,6 +126,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onSaveStoreConfig,
   onUpsertProduct,
   onDeleteProduct,
+  onUpdateOrderStatus,
+  onRefreshOrders,
   onApplySnapshot,
 }) => {
   const [unlocked, setUnlocked] = useState(false);
@@ -116,11 +144,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [compressInfo, setCompressInfo] = useState<string>('');
   const [aiGenerating, setAiGenerating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const heroInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Orders tab state
+  const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatus | 'Todos'>('Todos');
+  const [previewOrder, setPreviewOrder] = useState<OrderInvoice | null>(null);
 
   // Store settings draft
   const [storeDraft, setStoreDraft] = useState<StoreConfig>(config);
   const [storeSavedMsg, setStoreSavedMsg] = useState('');
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponPercent, setNewCouponPercent] = useState(10);
 
   // Social networks draft
   const [socialPlatform, setSocialPlatform] = useState<SocialPlatform>('instagram');
@@ -140,6 +176,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setStoreDraft(config);
   }, [config]);
 
+  const orderKpis = useMemo(() => {
+    const validOrders = orders.filter((o) => o.status !== 'Cancelado');
+    const totalRevenue = validOrders.reduce((sum, o) => sum + Number(o.total || 0), 0);
+    const pendingCount = orders.filter((o) => o.status === 'Pendiente').length;
+    const avgTicket = validOrders.length > 0 ? totalRevenue / validOrders.length : 0;
+    return { totalRevenue, pendingCount, avgTicket, totalCount: orders.length };
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    if (orderStatusFilter === 'Todos') return orders;
+    return orders.filter((o) => o.status === orderStatusFilter);
+  }, [orders, orderStatusFilter]);
+
   if (!open) return null;
 
   const handleClose = () => {
@@ -150,6 +199,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setStoreSavedMsg('');
     setSocialMsg(null);
     setBackupStatus(null);
+    setPreviewOrder(null);
     if (window.location.hash === '#admin' || window.location.search.includes('admin=1')) {
       const url = new URL(window.location.href);
       url.hash = '';
@@ -193,17 +243,25 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
   const startEditProduct = (p: Product) => {
     setEditingId(p.id);
+    const stockMap: Partial<Record<BabySize, number>> = { ...(p.stockBySize ?? {}) };
+    p.sizes.forEach((s) => {
+      if (typeof stockMap[s] !== 'number') stockMap[s] = 6;
+    });
     setForm({
       name: p.name,
       collectionId: p.collectionId,
       gender: p.gender ?? 'unisex',
       price: p.price,
+      compareAtPrice: p.compareAtPrice,
+      costPrice: p.costPrice ?? Math.round(p.price * 0.45 * 100) / 100,
       description: p.description,
       imageUrl: p.imageUrl,
       sizes: [...p.sizes],
+      stockBySize: stockMap,
       fabricDetail: p.fabricDetail,
       garmentType: p.garmentType ?? 'enterito',
       garmentColor: p.garmentColor ?? '#DFBC87',
+      colorName: inferColorName(p.garmentColor ?? '#DFBC87', p.colorName),
       garmentPattern: p.garmentPattern ?? 'liso',
     });
     setFormMsg(null);
@@ -216,7 +274,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       const nextSizes = exists
         ? prev.sizes.filter((s) => s !== size)
         : [...prev.sizes, size];
-      return { ...prev, sizes: nextSizes };
+      const nextStock = { ...(prev.stockBySize ?? {}) };
+      if (!exists && typeof nextStock[size] !== 'number') {
+        nextStock[size] = 6;
+      }
+      return { ...prev, sizes: nextSizes, stockBySize: nextStock };
     });
   };
 
@@ -235,15 +297,59 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
-  const handleGenerateCopy = async () => {
+  const handleBrandImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'logoUrl' | 'heroImageUrl'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, sizeKb } = await compressImageFile(
+        file,
+        field === 'logoUrl' ? 140 * 1024 : 260 * 1024
+      );
+      setStoreDraft((prev) => ({ ...prev, [field]: dataUrl }));
+      setStoreSavedMsg(
+        `${field === 'logoUrl' ? 'Logo' : 'Foto de portada'} optimizada (${sizeKb} KB). Guarda ajustes para publicar.`
+      );
+    } catch {
+      setStoreSavedMsg('No pudimos procesar la imagen.');
+    }
+  };
+
+  const handleOptimizeWithAi = async () => {
     setAiGenerating(true);
     setFormMsg(null);
-    const text = await requestProductDescription({
+    const suggestion = await requestProductOptimization({
       name: form.name || 'Prenda orgánica Babysolecito',
       collectionId: form.collectionId,
+      garmentType: form.garmentType,
+      garmentColor: form.garmentColor,
+      currentPrice: form.price,
       fabricDetail: form.fabricDetail,
     });
-    setForm((prev) => ({ ...prev, description: text }));
+
+    setForm((prev) => ({
+      ...prev,
+      description: suggestion.description,
+      fabricDetail: suggestion.fabricDetail,
+      colorName: prev.colorName || suggestion.colorName,
+      price: prev.price > 0 ? prev.price : suggestion.suggestedPrice,
+      compareAtPrice:
+        prev.compareAtPrice && prev.compareAtPrice > prev.price
+          ? prev.compareAtPrice
+          : suggestion.suggestedCompareAtPrice,
+      costPrice: prev.costPrice ?? suggestion.suggestedCostPrice,
+      sizes: prev.sizes.length > 0 ? prev.sizes : suggestion.recommendedSizes,
+      stockBySize:
+        prev.stockBySize && Object.keys(prev.stockBySize).length > 0
+          ? prev.stockBySize
+          : suggestion.stockBySize,
+    }));
+    setFormMsg({
+      type: 'ok',
+      text: `Copiloto IA aplicó descripción, precio sugerido, margen estimado (~${suggestion.marginPercent}%) y stock por talla.`,
+    });
     setAiGenerating(false);
   };
 
@@ -255,8 +361,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       return;
     }
 
+    const finalProductData: Omit<Product, 'id'> = {
+      ...form,
+      colorName: inferColorName(form.garmentColor, form.colorName),
+    };
+
     if (editingId) {
-      const updatedProduct: Product = { ...form, id: editingId };
+      const updatedProduct: Product = { ...finalProductData, id: editingId };
       await onUpsertProduct(updatedProduct, false);
       setFormMsg({
         type: 'ok',
@@ -272,7 +383,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           .replace(/(^-|-$)/g, '') +
         '-' +
         Date.now().toString().slice(-4);
-      const createdProduct: Product = { ...form, id };
+      const createdProduct: Product = { ...finalProductData, id };
       await onUpsertProduct(createdProduct, true);
       setEditingId(id);
       setFormMsg({
@@ -291,6 +402,36 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
+  const handleAddCoupon = () => {
+    const clean = newCouponCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (clean.length < 3) return;
+    const pct = Math.min(90, Math.max(1, Math.round(Number(newCouponPercent) || 10)));
+    setStoreDraft((prev) => {
+      const existing = (prev.coupons ?? []).filter((c) => c.code !== clean);
+      return {
+        ...prev,
+        coupons: [...existing, { code: clean, discountPercent: pct, active: true }],
+      };
+    });
+    setNewCouponCode('');
+  };
+
+  const handleToggleCoupon = (code: string) => {
+    setStoreDraft((prev) => ({
+      ...prev,
+      coupons: (prev.coupons ?? []).map((c) =>
+        c.code === code ? { ...c, active: !c.active } : c
+      ),
+    }));
+  };
+
+  const handleRemoveCoupon = (code: string) => {
+    setStoreDraft((prev) => ({
+      ...prev,
+      coupons: (prev.coupons ?? []).filter((c) => c.code !== code),
+    }));
+  };
+
   const handleSaveStore = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPin = storeDraft.adminPin.trim();
@@ -307,6 +448,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         Math.max(0, Number(storeDraft.welcomeDiscountPercent) || 0),
         90
       ),
+      shippingCost: Math.max(0, Number(storeDraft.shippingCost) || 0),
+      coupons: storeDraft.coupons ?? [],
       socialLinks: config.socialLinks ?? [],
     };
     await onSaveStoreConfig(nextConfig);
@@ -406,6 +549,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     ALL_SOCIAL_PLATFORMS.find((p) => p.id === socialPlatform)?.placeholder ??
     'https://...';
 
+  const profitMarginPercent =
+    form.price > 0 && form.costPrice !== undefined && form.costPrice >= 0
+      ? Math.round(((form.price - form.costPrice) / form.price) * 100)
+      : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#3B2D26]/65 p-3 sm:p-6"
@@ -414,13 +562,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       aria-label="Panel privado de administración"
       data-testid="admin-modal"
     >
-      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[#FBF8F3] border border-[#3B2D26]/15 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#FBF8F3] border border-[#3B2D26]/15 shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 bg-[#3B2D26] text-[#FBF8F3]">
+        <div className="flex items-center justify-between px-6 py-4 bg-[#3B2D26] text-[#FBF8F3] no-print">
           <div className="flex items-center gap-2.5">
             <Lock className="w-4 h-4 text-[#E6C79C]" aria-hidden="true" />
             <h2 className="font-editorial text-2xl font-medium">
-              Estudio Privado · {config.storeName}
+              Panel CEO · {config.storeName}
             </h2>
           </div>
           <button
@@ -444,7 +592,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 Acceso del Dueño
               </p>
               <p className="text-xs text-[#766257] mt-1">
-                Ingresa tu PIN numérico para gestionar prendas, WhatsApp, redes sociales y publicación automática.
+                Ingresa tu PIN numérico para gestionar prendas, facturas, cupones, envíos y publicación en vivo.
               </p>
             </div>
 
@@ -535,20 +683,20 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           /* Unlocked Owner Studio */
           <>
             {/* Cloud Auto-Publish Status Bar */}
-            <div className="px-6 py-2.5 bg-[#F5EFE6] border-b border-[#3B2D26]/10 space-y-1.5 text-xs">
+            <div className="px-6 py-2.5 bg-[#F5EFE6] border-b border-[#3B2D26]/10 space-y-1.5 text-xs no-print">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {cloudUser ? (
                   <div className="flex items-center gap-2 text-[#3B2D26]">
                     <Check className="w-4 h-4 text-[#5E755F]" aria-hidden="true" />
                     <span>
-                      <strong>Publicación automática activa</strong> ({cloudUser.email}) — todo cambio se publica al instante para tus clientes.
+                      <strong>Publicación automática activa</strong> ({cloudUser.email}) — todo cambio se publica al instante.
                     </span>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2 text-[#5D4C42]">
                     <Cloud className="w-4 h-4 text-[#A67C46]" aria-hidden="true" />
                     <span>
-                      Conecta tu cuenta Google una vez para publicar automáticamente cada cambio a todos tus clientes.
+                      Conecta tu cuenta Google para sincronizar pedidos, stock y cambios en vivo con todos tus clientes.
                     </span>
                   </div>
                 )}
@@ -591,7 +739,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
             </div>
 
             {/* Tabs */}
-            <div className="flex items-center gap-2 px-6 py-3 bg-white border-b border-[#3B2D26]/10 overflow-x-auto">
+            <div className="flex items-center gap-2 px-6 py-3 bg-white border-b border-[#3B2D26]/10 overflow-x-auto no-print">
               <button
                 type="button"
                 onClick={() => setActiveTab('products')}
@@ -606,6 +754,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('orders')}
+                data-testid="admin-tab-orders"
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  activeTab === 'orders'
+                    ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                    : 'bg-[#F5EFE6] text-[#5D4C42] hover:text-[#3B2D26]'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Pedidos y Facturas ({orders.length})</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('store')}
                 data-testid="admin-tab-store"
                 className={`px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
@@ -614,7 +775,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     : 'bg-[#F5EFE6] text-[#5D4C42] hover:text-[#3B2D26]'
                 }`}
               >
-                Tienda y WhatsApp
+                Tienda y Facturación
               </button>
               <button
                 type="button"
@@ -664,7 +825,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </button>
                     </div>
 
-                    <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                    <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
                       {products.map((p) => (
                         <div
                           key={p.id}
@@ -688,9 +849,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               <p className="text-sm font-medium text-[#3B2D26] truncate">
                                 {p.name}
                               </p>
-                              <p className="text-xs text-[#766257]">
+                              <p className="text-xs text-[#766257] font-mono-tabular">
                                 {getCollectionById(p.collectionId).name} ·{' '}
                                 {formatCurrency(p.price)}
+                                {p.compareAtPrice && p.compareAtPrice > p.price
+                                  ? ` (antes ${formatCurrency(p.compareAtPrice)})`
+                                  : ''}
                               </p>
                             </div>
                           </div>
@@ -718,14 +882,28 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Right: Add / Edit Form */}
+                  {/* Right: Add / Edit Form + AI Copilot */}
                   <form
                     onSubmit={(e) => void handleSaveProduct(e)}
                     className="lg:col-span-7 rounded-2xl bg-white border border-[#3B2D26]/12 p-5 space-y-4"
                   >
-                    <h3 className="font-editorial text-2xl text-[#3B2D26]">
-                      {editingId ? 'Editar prenda' : 'Agregar nueva prenda'}
-                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-editorial text-2xl text-[#3B2D26]">
+                        {editingId ? 'Editar prenda' : 'Agregar nueva prenda'}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => void handleOptimizeWithAi()}
+                        disabled={aiGenerating}
+                        data-testid="ai-optimize-button"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#E6C79C]/50 px-3.5 py-2 text-xs font-semibold text-[#3B2D26] hover:bg-[#E6C79C]/80 transition-colors cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {aiGenerating ? 'Optimizando…' : 'Optimizar con IA'}
+                        </span>
+                      </button>
+                    </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
@@ -778,18 +956,66 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           htmlFor="prod-price"
                           className="block text-xs font-medium text-[#5D4C42] mb-1"
                         >
-                          Precio (USD)
+                          Precio actual (USD)
                         </label>
                         <input
                           id="prod-price"
                           type="number"
-                          min="1"
+                          min="0.5"
                           step="0.5"
                           value={form.price}
                           onChange={(e) =>
                             setForm((f) => ({
                               ...f,
                               price: parseFloat(e.target.value) || 0,
+                            }))
+                          }
+                          className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm text-[#3B2D26] font-mono-tabular"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="prod-compare-price"
+                          className="block text-xs font-medium text-[#5D4C42] mb-1"
+                        >
+                          Precio anterior tachado (para mostrar -% OFF)
+                        </label>
+                        <input
+                          id="prod-compare-price"
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={form.compareAtPrice ?? ''}
+                          placeholder="Opcional (ej: 14.00)"
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            setForm((f) => ({
+                              ...f,
+                              compareAtPrice: Number.isFinite(val) && val > 0 ? val : undefined,
+                            }));
+                          }}
+                          className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm text-[#3B2D26] font-mono-tabular"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="prod-cost-price"
+                          className="block text-xs font-medium text-[#5D4C42] mb-1"
+                        >
+                          Costo unitario (USD) {profitMarginPercent !== null ? `· Margen ${profitMarginPercent}%` : ''}
+                        </label>
+                        <input
+                          id="prod-cost-price"
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={form.costPrice ?? ''}
+                          onChange={(e) =>
+                            setForm((f) => ({
+                              ...f,
+                              costPrice: parseFloat(e.target.value) || 0,
                             }))
                           }
                           className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm text-[#3B2D26] font-mono-tabular"
@@ -850,7 +1076,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#766257]">
                         Categoría y Color de la Prenda
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                           <label
                             htmlFor="prod-garment-type"
@@ -860,7 +1086,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           </label>
                           <select
                             id="prod-garment-type"
-                            data-testid="admin-garment-type"
                             value={form.garmentType}
                             onChange={(e) =>
                               setForm((f) => ({
@@ -887,7 +1112,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           </label>
                           <select
                             id="prod-garment-pattern"
-                            data-testid="admin-garment-pattern"
                             value={form.garmentPattern}
                             onChange={(e) =>
                               setForm((f) => ({
@@ -904,78 +1128,114 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             ))}
                           </select>
                         </div>
+
+                        <div>
+                          <label
+                            htmlFor="prod-color-name"
+                            className="block text-xs font-medium text-[#5D4C42] mb-1"
+                          >
+                            Nombre del color
+                          </label>
+                          <input
+                            id="prod-color-name"
+                            type="text"
+                            value={form.colorName ?? ''}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, colorName: e.target.value }))
+                            }
+                            placeholder="Crema / Miel / Rosa"
+                            className="w-full rounded-xl border border-[#3B2D26]/15 bg-white px-3 py-2 text-xs text-[#3B2D26]"
+                          />
+                        </div>
                       </div>
 
-                      <div>
-                        <label
-                          htmlFor="prod-garment-color"
-                          className="block text-xs font-medium text-[#5D4C42] mb-1.5"
-                        >
-                          Color principal
-                        </label>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <input
-                            id="prod-garment-color"
-                            data-testid="admin-garment-color"
-                            type="color"
-                            value={form.garmentColor}
-                            onChange={(e) =>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <input
+                          id="prod-garment-color"
+                          type="color"
+                          value={form.garmentColor}
+                          onChange={(e) => {
+                            const hex = e.target.value.toUpperCase();
+                            setForm((f) => ({
+                              ...f,
+                              garmentColor: hex,
+                              colorName: inferColorName(hex),
+                            }));
+                          }}
+                          className="h-9 w-12 rounded-lg border border-[#3B2D26]/20 bg-white p-0.5 cursor-pointer"
+                        />
+                        {QUICK_COLOR_SWATCHES.map((swatch) => (
+                          <button
+                            key={swatch}
+                            type="button"
+                            onClick={() =>
                               setForm((f) => ({
                                 ...f,
-                                garmentColor: e.target.value.toUpperCase(),
+                                garmentColor: swatch,
+                                colorName: inferColorName(swatch),
                               }))
                             }
-                            className="h-9 w-12 rounded-lg border border-[#3B2D26]/20 bg-white p-0.5 cursor-pointer"
+                            aria-label={`Usar color ${swatch}`}
+                            className={`w-6 h-6 rounded-full border cursor-pointer ${
+                              form.garmentColor.toUpperCase() === swatch
+                                ? 'border-[#3B2D26] ring-2 ring-[#B88B4E]/50'
+                                : 'border-[#3B2D26]/20'
+                            }`}
+                            style={{ backgroundColor: swatch }}
                           />
-                          <span className="text-xs font-mono-tabular text-[#5D4C42]">
-                            {form.garmentColor.toUpperCase()}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {QUICK_COLOR_SWATCHES.map((swatch) => (
-                              <button
-                                key={swatch}
-                                type="button"
-                                onClick={() =>
-                                  setForm((f) => ({
-                                    ...f,
-                                    garmentColor: swatch,
-                                  }))
-                                }
-                                aria-label={`Usar color ${swatch}`}
-                                className={`w-6 h-6 rounded-full border cursor-pointer ${
-                                  form.garmentColor.toUpperCase() === swatch
-                                    ? 'border-[#3B2D26] ring-2 ring-[#B88B4E]/50'
-                                    : 'border-[#3B2D26]/20'
-                                }`}
-                                style={{ backgroundColor: swatch }}
-                              />
-                            ))}
-                          </div>
-                        </div>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Sizes */}
-                    <div>
-                      <p className="text-xs font-medium text-[#5D4C42] mb-1.5">
-                        Tallas disponibles
+                    {/* Sizes + Per-Size Stock Control */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#5D4C42]">
+                        Tallas disponibles y stock por talla
                       </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {ALL_BABY_SIZES.map((s) => {
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {PDP_SIZE_GRID.map((s) => {
                           const selected = form.sizes.includes(s);
+                          const stockVal = form.stockBySize?.[s] ?? 6;
                           return (
-                            <button
+                            <div
                               key={s}
-                              type="button"
-                              onClick={() => toggleSize(s)}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                              className={`flex items-center justify-between gap-1.5 rounded-xl border p-2 ${
                                 selected
-                                  ? 'bg-[#3B2D26] text-[#FBF8F3]'
-                                  : 'bg-[#F5EFE6] text-[#5D4C42]'
+                                  ? 'border-[#3B2D26] bg-[#FBF8F3]'
+                                  : 'border-[#3B2D26]/10 bg-white opacity-65'
                               }`}
                             >
-                              {s}
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleSize(s)}
+                                className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                                    : 'bg-[#F5EFE6] text-[#5D4C42]'
+                                }`}
+                              >
+                                {s}
+                              </button>
+                              {selected && (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="999"
+                                  aria-label={`Stock talla ${s}`}
+                                  value={stockVal}
+                                  onChange={(e) =>
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      stockBySize: {
+                                        ...(prev.stockBySize ?? {}),
+                                        [s]: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                      },
+                                    }))
+                                  }
+                                  className="w-12 rounded-md border border-[#3B2D26]/15 bg-white px-1.5 py-1 text-center text-xs font-mono-tabular text-[#3B2D26]"
+                                />
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -1010,30 +1270,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Description + AI Writer */}
+                    {/* Description */}
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <label
-                          htmlFor="prod-desc"
-                          className="text-xs font-medium text-[#5D4C42]"
-                        >
-                          Descripción tierna
-                        </label>
-                        <button
-                          type="button"
-                          onClick={handleGenerateCopy}
-                          disabled={aiGenerating}
-                          data-testid="ai-describe-button"
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#E6C79C]/45 px-3 py-1 text-xs font-medium text-[#3B2D26] hover:bg-[#E6C79C]/70 transition-colors cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>
-                            {aiGenerating
-                              ? 'Redactando…'
-                              : 'Redactar descripción con IA'}
-                          </span>
-                        </button>
-                      </div>
+                      <label
+                        htmlFor="prod-desc"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1.5"
+                      >
+                        Descripción editorial
+                      </label>
                       <textarea
                         id="prod-desc"
                         rows={3}
@@ -1071,14 +1315,239 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 </div>
               )}
 
+              {activeTab === 'orders' && (
+                <div className="space-y-6">
+                  {/* KPIs */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="rounded-xl bg-white border border-[#3B2D26]/12 p-4">
+                      <p className="text-[11px] uppercase tracking-[0.1em] text-[#766257]">
+                        Ingresos totales
+                      </p>
+                      <p className="font-mono-tabular text-2xl font-semibold text-[#3B2D26] mt-1">
+                        {formatCurrency(orderKpis.totalRevenue)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-white border border-[#3B2D26]/12 p-4">
+                      <p className="text-[11px] uppercase tracking-[0.1em] text-[#766257]">
+                        Pedidos pendientes
+                      </p>
+                      <p className="font-mono-tabular text-2xl font-semibold text-[#A63A2B] mt-1">
+                        {orderKpis.pendingCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-white border border-[#3B2D26]/12 p-4">
+                      <p className="text-[11px] uppercase tracking-[0.1em] text-[#766257]">
+                        Ticket promedio
+                      </p>
+                      <p className="font-mono-tabular text-2xl font-semibold text-[#3B2D26] mt-1">
+                        {formatCurrency(orderKpis.avgTicket)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-white border border-[#3B2D26]/12 p-4">
+                      <p className="text-[11px] uppercase tracking-[0.1em] text-[#766257]">
+                        Facturas emitidas
+                      </p>
+                      <p className="font-mono-tabular text-2xl font-semibold text-[#3B2D26] mt-1">
+                        {orderKpis.totalCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Filters + Refresh */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(['Todos', ...ORDER_STATUSES] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setOrderStatusFilter(st)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                            orderStatusFilter === st
+                              ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                              : 'bg-white border border-[#3B2D26]/12 text-[#5D4C42]'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+
+                    {cloudUser && (
+                      <button
+                        type="button"
+                        onClick={() => void onRefreshOrders()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B2D26]/20 bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Sincronizar pedidos</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {previewOrder ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between no-print">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewOrder(null)}
+                          className="text-xs font-medium text-[#3B2D26] underline cursor-pointer"
+                        >
+                          ← Volver a la lista de pedidos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#3B2D26] px-4 py-2 text-xs font-medium text-[#FBF8F3] cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Imprimir / Guardar PDF</span>
+                        </button>
+                      </div>
+                      <PrintableOfficialInvoice order={previewOrder} config={config} />
+                    </div>
+                  ) : filteredOrders.length === 0 ? (
+                    <div className="rounded-2xl bg-white border border-[#3B2D26]/10 p-10 text-center text-xs text-[#766257]">
+                      Aún no hay pedidos registrados en este filtro. Cuando una clienta confirme su compra en el checkout oficial aparecerá aquí automáticamente.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {filteredOrders.map((order) => (
+                        <div
+                          key={order.id}
+                          data-testid={`admin-order-${order.orderNumber}`}
+                          className="rounded-xl bg-white border border-[#3B2D26]/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-tabular text-sm font-semibold text-[#3B2D26]">
+                                {order.orderNumber}
+                              </span>
+                              <span className="text-xs text-[#766257]">
+                                · {new Date(order.createdAt).toLocaleDateString('es-EC')}
+                              </span>
+                              {order.couponCode && (
+                                <span className="rounded-md bg-[#F5EFE6] px-2 py-0.5 text-[11px] font-medium text-[#5E755F]">
+                                  Cupón {order.couponCode}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#3B2D26]">
+                              <strong>{order.customerName}</strong> · RUC/CI: {order.taxId} · {order.city}
+                            </p>
+                            <p className="text-xs text-[#766257]">
+                              {order.items
+                                .map((i) => `${i.name} (${i.size} × ${i.quantity})`)
+                                .join(', ')}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 shrink-0">
+                            <span className="font-mono-tabular text-base font-semibold text-[#3B2D26]">
+                              {formatCurrency(order.total)}
+                            </span>
+
+                            <select
+                              aria-label={`Estado pedido ${order.orderNumber}`}
+                              value={order.status}
+                              onChange={(e) =>
+                                void onUpdateOrderStatus(
+                                  order.id,
+                                  e.target.value as OrderStatus
+                                )
+                              }
+                              className="rounded-lg border border-[#3B2D26]/20 bg-[#FBF8F3] px-2.5 py-1.5 text-xs font-medium text-[#3B2D26]"
+                            >
+                              {ORDER_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => setPreviewOrder(order)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#3B2D26]/20 bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Factura</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {activeTab === 'store' && (
                 <form
                   onSubmit={(e) => void handleSaveStore(e)}
-                  className="max-w-2xl mx-auto rounded-2xl bg-white border border-[#3B2D26]/12 p-6 space-y-4"
+                  className="max-w-3xl mx-auto rounded-2xl bg-white border border-[#3B2D26]/12 p-6 space-y-6"
                 >
                   <h3 className="font-editorial text-2xl text-[#3B2D26]">
-                    Identidad de tienda, WhatsApp y seguridad
+                    Identidad, Logo, Portada, Facturación y Cupones
                   </h3>
+
+                  {/* Logo & Hero Upload */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/10 p-4">
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#5D4C42]">
+                        Logo oficial de marca
+                      </p>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={storeDraft.logoUrl || '/assets/babysolecito-sun-boutique.jpg'}
+                          alt="Logo preview"
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-full object-cover border border-[#3B2D26]/15"
+                        />
+                        <input
+                          ref={logoInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleBrandImageUpload(e, 'logoUrl')}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => logoInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B2D26]/20 bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D26] cursor-pointer"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Cambiar logo</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#5D4C42]">
+                        Foto editorial de portada (Hero)
+                      </p>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={storeDraft.heroImageUrl}
+                          alt="Hero preview"
+                          className="w-16 h-12 rounded-lg object-cover border border-[#3B2D26]/15"
+                        />
+                        <input
+                          ref={heroInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleBrandImageUpload(e, 'heroImageUrl')}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => heroInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B2D26]/20 bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D26] cursor-pointer"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Cambiar portada</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -1086,17 +1555,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         htmlFor="cfg-name"
                         className="block text-xs font-medium text-[#5D4C42] mb-1"
                       >
-                        Nombre de la boutique
+                        Nombre de la tienda
                       </label>
                       <input
                         id="cfg-name"
                         type="text"
                         value={storeDraft.storeName}
                         onChange={(e) =>
-                          setStoreDraft((s) => ({
-                            ...s,
-                            storeName: e.target.value,
-                          }))
+                          setStoreDraft((s) => ({ ...s, storeName: e.target.value }))
                         }
                         className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
                       />
@@ -1107,7 +1573,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         htmlFor="cfg-wa"
                         className="block text-xs font-medium text-[#5D4C42] mb-1"
                       >
-                        WhatsApp privado (solo para abrir el chat, oculto al público)
+                        WhatsApp privado (solo para recibir pedidos)
                       </label>
                       <input
                         id="cfg-wa"
@@ -1119,7 +1585,50 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             whatsappNumber: e.target.value,
                           }))
                         }
-                        placeholder="Ej: 0993167765"
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm font-mono-tabular"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-ruc"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        RUC / Identificación comercial para factura
+                      </label>
+                      <input
+                        id="cfg-ruc"
+                        type="text"
+                        value={storeDraft.businessRuc}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            businessRuc: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm font-mono-tabular"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-ship"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Costo fijo de envío asegurado (USD)
+                      </label>
+                      <input
+                        id="cfg-ship"
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={storeDraft.shippingCost}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            shippingCost: parseFloat(e.target.value) || 0,
+                          }))
+                        }
                         className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm font-mono-tabular"
                       />
                     </div>
@@ -1129,7 +1638,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         htmlFor="cfg-disc"
                         className="block text-xs font-medium text-[#5D4C42] mb-1"
                       >
-                        Descuento global (% · 0 = sin descuento)
+                        Descuento automático de bienvenida (%)
                       </label>
                       <input
                         id="cfg-disc"
@@ -1161,99 +1670,182 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         inputMode="numeric"
                         value={storeDraft.adminPin}
                         onChange={(e) =>
-                          setStoreDraft((s) => ({
-                            ...s,
-                            adminPin: e.target.value,
-                          }))
+                          setStoreDraft((s) => ({ ...s, adminPin: e.target.value }))
                         }
                         className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm font-mono-tabular"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="cfg-promo"
-                      className="block text-xs font-medium text-[#5D4C42] mb-1"
-                    >
-                      Aviso de promoción en portada (opcional · vacío = oculto)
-                    </label>
-                    <input
-                      id="cfg-promo"
-                      type="text"
-                      value={storeDraft.promoBanner ?? ''}
-                      onChange={(e) =>
-                        setStoreDraft((s) => ({
-                          ...s,
-                          promoBanner: e.target.value,
-                        }))
-                      }
-                      placeholder="Ej: Promoción 3 prendas por $25 o envío gratis hoy"
-                      className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
-                    />
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="cfg-address"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Dirección comercial impresa en facturas
+                      </label>
+                      <input
+                        id="cfg-address"
+                        type="text"
+                        value={storeDraft.businessAddress}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            businessAddress: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-bank"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Datos bancarios para transferencias
+                      </label>
+                      <input
+                        id="cfg-bank"
+                        type="text"
+                        value={storeDraft.bankDetails}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            bankDetails: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-policy"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Política de envíos y cambios
+                      </label>
+                      <textarea
+                        id="cfg-policy"
+                        rows={2}
+                        value={storeDraft.shippingPolicy}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            shippingPolicy: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-headline"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Titular principal de portada
+                      </label>
+                      <input
+                        id="cfg-headline"
+                        type="text"
+                        value={storeDraft.heroHeadline}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            heroHeadline: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cfg-sub"
+                        className="block text-xs font-medium text-[#5D4C42] mb-1"
+                      >
+                        Subtítulo de portada
+                      </label>
+                      <input
+                        id="cfg-sub"
+                        type="text"
+                        value={storeDraft.heroSubheadline}
+                        onChange={(e) =>
+                          setStoreDraft((s) => ({
+                            ...s,
+                            heroSubheadline: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="cfg-headline"
-                      className="block text-xs font-medium text-[#5D4C42] mb-1"
-                    >
-                      Titular principal de portada
-                    </label>
-                    <input
-                      id="cfg-headline"
-                      type="text"
-                      value={storeDraft.heroHeadline}
-                      onChange={(e) =>
-                        setStoreDraft((s) => ({
-                          ...s,
-                          heroHeadline: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
-                    />
-                  </div>
+                  {/* Promo Coupons Manager */}
+                  <div className="rounded-xl bg-[#FBF8F3] border border-[#3B2D26]/12 p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Tag className="w-4 h-4 text-[#A67C46]" aria-hidden="true" />
+                      <h4 className="text-sm font-medium text-[#3B2D26]">
+                        Cupones promocionales (ej. MAMA10)
+                      </h4>
+                    </div>
 
-                  <div>
-                    <label
-                      htmlFor="cfg-sub"
-                      className="block text-xs font-medium text-[#5D4C42] mb-1"
-                    >
-                      Subtítulo emotivo
-                    </label>
-                    <textarea
-                      id="cfg-sub"
-                      rows={2}
-                      value={storeDraft.heroSubheadline}
-                      onChange={(e) =>
-                        setStoreDraft((s) => ({
-                          ...s,
-                          heroSubheadline: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
-                    />
-                  </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={newCouponCode}
+                        onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                        placeholder="Código (ej: MAMA15)"
+                        className="flex-1 min-w-[140px] rounded-lg border border-[#3B2D26]/15 bg-white px-3 py-1.5 text-xs uppercase"
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        max="90"
+                        value={newCouponPercent}
+                        onChange={(e) =>
+                          setNewCouponPercent(parseInt(e.target.value, 10) || 10)
+                        }
+                        className="w-20 rounded-lg border border-[#3B2D26]/15 bg-white px-3 py-1.5 text-xs font-mono-tabular"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCoupon}
+                        className="rounded-lg bg-[#3B2D26] px-3.5 py-1.5 text-xs font-medium text-[#FBF8F3] cursor-pointer"
+                      >
+                        + Cupón
+                      </button>
+                    </div>
 
-                  <div>
-                    <label
-                      htmlFor="cfg-quote"
-                      className="block text-xs font-medium text-[#5D4C42] mb-1"
-                    >
-                      Cita editorial de la marca
-                    </label>
-                    <textarea
-                      id="cfg-quote"
-                      rows={2}
-                      value={storeDraft.editorialQuote}
-                      onChange={(e) =>
-                        setStoreDraft((s) => ({
-                          ...s,
-                          editorialQuote: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2 text-sm"
-                    />
+                    <div className="flex flex-wrap gap-2">
+                      {(storeDraft.coupons ?? []).map((c: PromoCoupon) => (
+                        <div
+                          key={c.code}
+                          className="inline-flex items-center gap-2 rounded-lg bg-white border border-[#3B2D26]/15 px-3 py-1.5 text-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCoupon(c.code)}
+                            className={`font-mono-tabular font-semibold cursor-pointer ${
+                              c.active ? 'text-[#5E755F]' : 'text-[#8C7A70] line-through'
+                            }`}
+                          >
+                            {c.code} (-{c.discountPercent}%)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCoupon(c.code)}
+                            aria-label={`Eliminar cupón ${c.code}`}
+                            className="text-[#8C7A70] hover:text-[#9E3F35] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
                   {storeSavedMsg && (
@@ -1266,7 +1858,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     type="submit"
                     className="rounded-xl bg-[#3B2D26] px-6 py-2.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] cursor-pointer"
                   >
-                    Guardar ajustes de tienda
+                    Guardar y publicar ajustes
                   </button>
                 </form>
               )}
@@ -1296,7 +1888,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         </label>
                         <select
                           id="social-platform"
-                          data-testid="admin-social-platform"
                           value={socialPlatform}
                           onChange={(e) =>
                             setSocialPlatform(e.target.value as SocialPlatform)
@@ -1320,7 +1911,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         </label>
                         <input
                           id="social-label"
-                          data-testid="admin-social-label"
                           type="text"
                           value={socialLabel}
                           onChange={(e) => setSocialLabel(e.target.value)}
@@ -1339,7 +1929,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </label>
                       <input
                         id="social-url"
-                        data-testid="admin-social-url"
                         type="text"
                         value={socialUrl}
                         onChange={(e) => setSocialUrl(e.target.value)}
@@ -1362,7 +1951,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                     <button
                       type="submit"
-                      data-testid="admin-social-add"
                       className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D26] px-5 py-2.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] cursor-pointer"
                     >
                       <Plus className="w-4 h-4" aria-hidden="true" />
@@ -1370,14 +1958,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </button>
                   </form>
 
-                  {/* Configured Social Links */}
                   <div className="rounded-2xl bg-white border border-[#3B2D26]/12 p-6 space-y-3">
                     <h4 className="font-editorial text-xl text-[#3B2D26]">
                       Íconos activos en la página
                     </h4>
                     <div className="flex items-center justify-between rounded-xl border border-[#3B2D26]/10 bg-[#FBF8F3] px-4 py-3 text-xs">
                       <span className="font-medium text-[#3B2D26]">
-                        WhatsApp (botón Finalizar compra e ícono en pie de página)
+                        WhatsApp privado (solo ícono en pie de página y checkout)
                       </span>
                       <span className="font-mono-tabular text-[#766257]">
                         {config.whatsappNumber}
@@ -1386,7 +1973,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                     {(config.socialLinks ?? []).length === 0 ? (
                       <p className="text-xs text-[#766257]">
-                        Aún no agregas redes adicionales (Instagram, TikTok, Facebook…). Agrégalas arriba cuando quieras.
+                        Aún no agregas redes adicionales (Instagram, TikTok, Facebook…).
                       </p>
                     ) : (
                       <ul className="space-y-2">
@@ -1426,10 +2013,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 <div className="max-w-3xl mx-auto space-y-6">
                   <div className="rounded-2xl bg-white border border-[#3B2D26]/12 p-6 space-y-4">
                     <h3 className="font-editorial text-2xl text-[#3B2D26]">
-                      Publicación automática en la nube
+                      Publicación automática en la nube (Firebase)
                     </h3>
                     <p className="text-xs sm:text-sm text-[#5D4C42] leading-relaxed">
-                      Tu tienda ya tiene base de datos en la nube configurada. Conecta tu cuenta Google del dueño una sola vez para que cada cambio que hagas aquí (prendas, precios, promociones, WhatsApp y redes) se publique automáticamente para todos tus clientes.
+                      Conecta tu cuenta Google del dueño una sola vez para publicar automáticamente prendas, logo, portada, cupones y consultar las facturas enviadas por tus clientas.
                     </p>
 
                     {cloudFeedback && (

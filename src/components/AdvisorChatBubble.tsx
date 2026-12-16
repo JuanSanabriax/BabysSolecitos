@@ -10,8 +10,8 @@ interface AdvisorChatBubbleProps {
 
 const STARTER_QUESTIONS = [
   'Mi bebé tiene 4 meses, ¿qué talla le queda?',
-  '¿Por qué su tela es ideal para recién nacidos?',
-  'Busco una prenda especial para regalar',
+  '¿Cómo funcionan envíos, pagos y facturación?',
+  'Busco un body o vestido de algodón para regalar',
 ];
 
 export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
@@ -25,7 +25,7 @@ export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
     {
       id: 'welcome-msg',
       role: 'assistant',
-      text: `Hola mamá, soy tu Asesora ${config.storeName}. Pregúntame por tallas según los meses o peso de tu bebé, cuidados de nuestras telas o ideas para tu pedido.`,
+      text: `Hola mamá, soy tu Asesora ${config.storeName}. Pregúntame por tallas según meses o peso, envíos, formas de pago, cuidados del algodón orgánico o cualquier prenda del catálogo.`,
       timestamp: 'Ahora',
     },
   ]);
@@ -80,14 +80,14 @@ export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-40">
+    <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 no-print">
       {!open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
           data-testid="advisor-open-button"
           aria-label="Abrir chat Asesora Babysolecito"
-          className="inline-flex items-center gap-2.5 rounded-full bg-[#3B2D26] px-4 py-3 text-xs sm:text-sm font-medium text-[#FBF8F3] shadow-lg hover:bg-[#4F3D34] transition-colors min-h-[44px] cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-full bg-[#3B2D26] px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm font-medium text-[#FBF8F3] shadow-lg hover:bg-[#4F3D34] transition-colors min-h-[44px] cursor-pointer"
         >
           <MessageSquareHeart
             className="w-4 h-4 text-[#E6C79C]"
@@ -112,7 +112,7 @@ export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
               <div>
                 <p className="text-sm font-medium">Asesora {config.storeName}</p>
                 <p className="text-[11px] text-[#E6C79C]">
-                  Tallas, telas orgánicas y regalos
+                  Tallas, envíos, pagos y catálogo
                 </p>
               </div>
             </div>
@@ -153,7 +153,7 @@ export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
             {loading && (
               <div className="flex justify-start">
                 <div className="rounded-2xl px-3.5 py-2 bg-white border border-[#3B2D26]/10 text-xs text-[#766257]">
-                  Escribiendo recomendación…
+                  Buscando recomendación…
                 </div>
               </div>
             )}
@@ -167,7 +167,7 @@ export const AdvisorChatBubble: React.FC<AdvisorChatBubbleProps> = ({
                   <button
                     key={q}
                     type="button"
-                    onClick={() => sendMessage(q)}
+                    onClick={() => void sendMessage(q)}
                     className="block w-full text-left rounded-xl border border-[#3B2D26]/12 bg-white px-3 py-2 text-xs text-[#3B2D26] hover:bg-[#F5EFE6] transition-colors cursor-pointer"
                   >
                     {q}

@@ -4,7 +4,10 @@ import {
   type BabySize,
   type CartItem,
   type CollectionId,
+  type OrderInvoice,
+  type OrderLineItem,
   type Product,
+  type PromoCoupon,
   type SocialLink,
   type SocialPlatform,
   type StoreConfig,
@@ -24,6 +27,7 @@ export interface CartSummary {
   subtotal: number;
   discountPercent: number;
   discountAmount: number;
+  shippingCost: number;
   total: number;
 }
 
@@ -32,10 +36,100 @@ export function formatCurrency(amount: number): string {
   return `$${safe.toFixed(2)}`;
 }
 
+const KNOWN_COLOR_PALETTE: Array<{ name: string; r: number; g: number; b: number }> = [
+  { name: 'Crema', r: 245, g: 239, b: 226 },
+  { name: 'Marfil', r: 251, g: 248, b: 243 },
+  { name: 'Blanco Puro', r: 255, g: 255, b: 255 },
+  { name: 'Miel', r: 203, g: 177, b: 149 },
+  { name: 'Caramelo', r: 196, g: 149, b: 102 },
+  { name: 'Cacao', r: 92, g: 64, b: 51 },
+  { name: 'Arena', r: 223, g: 188, b: 135 },
+  { name: 'Rosa', r: 233, g: 183, b: 192 },
+  { name: 'Palo de Rosa', r: 214, g: 158, b: 165 },
+  { name: 'Carmesí', r: 200, g: 59, b: 63 },
+  { name: 'Terracota', r: 196, g: 91, b: 68 },
+  { name: 'Salvia', r: 158, g: 174, b: 157 },
+  { name: 'Oliva Suave', r: 128, g: 143, b: 112 },
+  { name: 'Celeste', r: 176, g: 202, b: 222 },
+  { name: 'Azul Marino', r: 53, g: 76, b: 102 },
+  { name: 'Gris Perla', r: 189, g: 189, b: 186 },
+  { name: 'Negro Carbón', r: 44, g: 37, b: 34 },
+];
+
+export function inferColorName(hexColor: string, explicitName?: string): string {
+  const cleanExplicit = explicitName?.trim();
+  if (cleanExplicit) return cleanExplicit;
+  const clean = normalizeHexColor(hexColor, '#F5EFE2').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+
+  let bestName = 'Crema';
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const entry of KNOWN_COLOR_PALETTE) {
+    const dist =
+      (r - entry.r) ** 2 + (g - entry.g) ** 2 + (b - entry.b) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestName = entry.name;
+    }
+  }
+  return bestName;
+}
+
+export function getEffectivePricing(product: Product): {
+  currentPrice: number;
+  compareAtPrice: number | null;
+  discountPercent: number;
+} {
+  const currentPrice = Math.max(0.5, Number(product.price) || 10);
+  const compareRaw = Number(product.compareAtPrice ?? 0);
+  if (Number.isFinite(compareRaw) && compareRaw > currentPrice) {
+    const discountPercent = Math.min(
+      90,
+      Math.max(1, Math.round(((compareRaw - currentPrice) / compareRaw) * 100))
+    );
+    return {
+      currentPrice,
+      compareAtPrice: Math.round(compareRaw * 100) / 100,
+      discountPercent,
+    };
+  }
+  return {
+    currentPrice,
+    compareAtPrice: null,
+    discountPercent: 0,
+  };
+}
+
+export function getSizeStock(product: Product, size: BabySize): number {
+  if (!product.sizes.includes(size)) return 0;
+  if (product.stockBySize && typeof product.stockBySize[size] === 'number') {
+    return Math.max(0, Math.round(product.stockBySize[size]!));
+  }
+  return 6;
+}
+
+export function validateCouponCode(
+  rawCode: string,
+  coupons: PromoCoupon[]
+): PromoCoupon | null {
+  const normalized = rawCode.trim().toUpperCase();
+  if (!normalized) return null;
+  return (
+    coupons.find(
+      (c) => c.active && c.code.trim().toUpperCase() === normalized && c.discountPercent > 0
+    ) ?? null
+  );
+}
+
 export function calculateCartTotals(
   cartItems: CartItem[],
   products: Product[],
-  welcomeDiscountPercent: number
+  welcomeDiscountPercent: number,
+  couponDiscountPercent = 0,
+  shippingCost = 0,
+  includeShipping = false
 ): CartSummary {
   const productMap = new Map(products.map((p) => [p.id, p]));
   const lineItems: LineItemDetail[] = [];
@@ -56,10 +150,21 @@ export function calculateCartTotals(
   const itemCount = lineItems.reduce((sum, l) => sum + l.quantity, 0);
   const subtotal =
     Math.round(lineItems.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
-  const clampedDiscount = Math.min(Math.max(0, welcomeDiscountPercent), 90);
+  const clampedDiscount = Math.min(
+    Math.max(0, Number(welcomeDiscountPercent) || 0) +
+      Math.max(0, Number(couponDiscountPercent) || 0),
+    90
+  );
   const discountAmount =
     Math.round(subtotal * (clampedDiscount / 100) * 100) / 100;
-  const total = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
+  const appliedShipping =
+    includeShipping && lineItems.length > 0
+      ? Math.max(0, Math.round((Number(shippingCost) || 0) * 100) / 100)
+      : 0;
+  const total = Math.max(
+    0,
+    Math.round((subtotal - discountAmount + appliedShipping) * 100) / 100
+  );
 
   return {
     lineItems,
@@ -67,8 +172,15 @@ export function calculateCartTotals(
     subtotal,
     discountPercent: clampedDiscount,
     discountAmount,
+    shippingCost: appliedShipping,
     total,
   };
+}
+
+export function generateOrderNumber(): string {
+  const year = new Date().getFullYear();
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `BS-${year}-${suffix}`;
 }
 
 export function buildWhatsAppOrderMessage(params: {
@@ -107,6 +219,94 @@ export function buildWhatsAppOrderMessage(params: {
   lines.push('Quedo atenta para coordinar envío y pago. ¡Muchas gracias!');
 
   return lines.join('\n');
+}
+
+export function buildWhatsAppInvoiceMessage(
+  order: OrderInvoice,
+  storeName: string
+): string {
+  const paymentLabels: Record<OrderInvoice['paymentMethod'], string> = {
+    transferencia: 'Transferencia Bancaria',
+    tarjeta: 'Tarjeta / Link de Pago',
+    contraentrega: 'Pago Contra Entrega',
+  };
+
+  const lines: string[] = [
+    `Hola *${storeName}* ✨ Envío mi comprobante de pedido y factura:`,
+    `*N° de Orden:* ${order.orderNumber}`,
+    `*Fecha:* ${new Date(order.createdAt).toLocaleString('es-EC')}`,
+    '',
+    '*Datos de Facturación:*',
+    order.billingType === 'consumidor-final'
+      ? `• Consumidor Final (${order.customerName})`
+      : `• Razón Social: ${order.customerName}\n• Cédula / RUC: ${order.taxId}`,
+    order.phone ? `• Teléfono: ${order.phone}` : '',
+    order.email ? `• Email: ${order.email}` : '',
+    '',
+    '*Entrega:*',
+    `• Ciudad: ${order.city}`,
+    `• Dirección: ${order.address}`,
+    order.reference ? `• Referencia: ${order.reference}` : '',
+    `• Método de pago: ${paymentLabels[order.paymentMethod]}`,
+    '',
+    '*Detalle de prendas:*',
+  ];
+
+  order.items.forEach((item, idx) => {
+    lines.push(
+      `${idx + 1}. ${item.name} (${item.colorName}, Talla ${item.size}) × ${item.quantity} — ${formatCurrency(item.lineTotal)}`
+    );
+  });
+
+  lines.push('');
+  lines.push(`Subtotal: ${formatCurrency(order.subtotal)}`);
+  if (order.discountAmount > 0) {
+    lines.push(
+      `Descuento${order.couponCode ? ` (${order.couponCode})` : ''}: -${formatCurrency(order.discountAmount)}`
+    );
+  }
+  lines.push(`Envío asegurado: ${formatCurrency(order.shippingCost)}`);
+  lines.push(`*TOTAL A PAGAR: ${formatCurrency(order.total)}*`);
+
+  if (order.giftNote.trim()) {
+    lines.push('');
+    lines.push(`Nota de regalo: "${order.giftNote.trim()}"`);
+  }
+
+  lines.push('');
+  lines.push('¡Quedo atenta para confirmar el despacho! 🤍');
+
+  return lines.filter((line) => line !== '').join('\n');
+}
+
+export function deductInventoryForOrder(
+  products: Product[],
+  items: OrderLineItem[]
+): Product[] {
+  return products.map((product) => {
+    const orderedForProduct = items.filter((i) => i.productId === product.id);
+    if (orderedForProduct.length === 0) return product;
+
+    const nextStockBySize: Partial<Record<BabySize, number>> = {
+      ...(product.stockBySize ?? {}),
+    };
+
+    for (const size of product.sizes) {
+      if (typeof nextStockBySize[size] !== 'number') {
+        nextStockBySize[size] = 6;
+      }
+    }
+
+    for (const ordered of orderedForProduct) {
+      const current = getSizeStock(product, ordered.size);
+      nextStockBySize[ordered.size] = Math.max(0, current - ordered.quantity);
+    }
+
+    return {
+      ...product,
+      stockBySize: nextStockBySize,
+    };
+  });
 }
 
 export function normalizeWhatsAppDigits(whatsappNumber: string): string {
@@ -229,28 +429,49 @@ export function parseBackupJson(raw: string): StoreSnapshot | null {
 
     const cleanProducts: Product[] = parsed.products
       .filter((p): p is Product => Boolean(p && p.id && p.name))
-      .map((p) => ({
-        id: String(p.id),
-        name: String(p.name),
-        collectionId: VALID_COLLECTIONS.has(p.collectionId)
-          ? p.collectionId
-          : 'rayito-de-sol',
-        gender: VALID_GENDERS.has(p.gender) ? p.gender : 'unisex',
-        price: Number(p.price) > 0 ? Number(p.price) : 10,
-        description: String(p.description ?? ''),
-        imageUrl: String(p.imageUrl ?? ''),
-        sizes: Array.isArray(p.sizes)
-          ? p.sizes.filter((s): s is BabySize => ALL_BABY_SIZES.includes(s))
-          : ['0-3M', '3-6M'],
-        fabricDetail: String(p.fabricDetail ?? '100% Algodón Suave Orgánico'),
-        garmentType: VALID_GARMENT_TYPES.has(p.garmentType)
-          ? p.garmentType
-          : 'enterito',
-        garmentColor: normalizeHexColor(p.garmentColor, '#EED8D4'),
-        garmentPattern: VALID_GARMENT_PATTERNS.has(p.garmentPattern)
-          ? p.garmentPattern
-          : 'liso',
-      }));
+      .map((p) => {
+        const garmentColor = normalizeHexColor(p.garmentColor, '#EED8D4');
+        const stockBySize: Partial<Record<BabySize, number>> = {};
+        if (p.stockBySize && typeof p.stockBySize === 'object') {
+          for (const s of ALL_BABY_SIZES) {
+            const val = p.stockBySize[s];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              stockBySize[s] = Math.max(0, Math.round(val));
+            }
+          }
+        }
+        return {
+          id: String(p.id),
+          name: String(p.name),
+          collectionId: VALID_COLLECTIONS.has(p.collectionId)
+            ? p.collectionId
+            : 'rayito-de-sol',
+          gender: VALID_GENDERS.has(p.gender) ? p.gender : 'unisex',
+          price: Number(p.price) > 0 ? Number(p.price) : 10,
+          compareAtPrice:
+            typeof p.compareAtPrice === 'number' && p.compareAtPrice > Number(p.price)
+              ? p.compareAtPrice
+              : undefined,
+          costPrice:
+            typeof p.costPrice === 'number' && p.costPrice >= 0 ? p.costPrice : undefined,
+          description: String(p.description ?? ''),
+          imageUrl: String(p.imageUrl ?? ''),
+          sizes: Array.isArray(p.sizes)
+            ? p.sizes.filter((s): s is BabySize => ALL_BABY_SIZES.includes(s))
+            : ['0-3M', '3-6M'],
+          stockBySize:
+            Object.keys(stockBySize).length > 0 ? stockBySize : undefined,
+          fabricDetail: String(p.fabricDetail ?? '100% Algodón Suave Orgánico'),
+          garmentType: VALID_GARMENT_TYPES.has(p.garmentType)
+            ? p.garmentType
+            : 'enterito',
+          garmentColor,
+          colorName: inferColorName(garmentColor, p.colorName),
+          garmentPattern: VALID_GARMENT_PATTERNS.has(p.garmentPattern)
+            ? p.garmentPattern
+            : 'liso',
+        };
+      });
 
     const cleanSocialLinks: SocialLink[] = Array.isArray(cfg.socialLinks)
       ? cfg.socialLinks
@@ -270,12 +491,25 @@ export function parseBackupJson(raw: string): StoreSnapshot | null {
           .filter((l) => /^https?:\/\//i.test(l.url))
       : [];
 
+    const cleanCoupons: PromoCoupon[] = Array.isArray(cfg.coupons)
+      ? cfg.coupons
+          .slice(0, 15)
+          .filter((c): c is PromoCoupon => Boolean(c && c.code))
+          .map((c) => ({
+            code: String(c.code).trim().toUpperCase().slice(0, 24),
+            discountPercent: Math.min(
+              Math.max(1, Math.round(Number(c.discountPercent) || 10)),
+              90
+            ),
+            active: Boolean(c.active ?? true),
+          }))
+      : [{ code: 'MAMA10', discountPercent: 10, active: true }];
+
     return {
       config: {
         storeName: cfg.storeName,
         heroHeadline: String(
-          cfg.heroHeadline ??
-            'Como un rayito de sol sobre su piel recién llegada.'
+          cfg.heroHeadline ?? 'Ropa orgánica de algodón para bebé'
         ),
         heroSubheadline: String(cfg.heroSubheadline ?? ''),
         editorialQuote: String(cfg.editorialQuote ?? ''),
@@ -285,6 +519,34 @@ export function parseBackupJson(raw: string): StoreSnapshot | null {
             ? Math.min(Math.max(0, cfg.welcomeDiscountPercent), 90)
             : 0,
         promoBanner: String(cfg.promoBanner ?? ''),
+        logoUrl: String(
+          !cfg.logoUrl ||
+            cfg.logoUrl === '/assets/babysolecito-logo.jpg' ||
+            cfg.logoUrl === '/assets/babysolecito-sun-logo.jpg'
+            ? '/assets/babysolecito-sun-boutique.jpg'
+            : cfg.logoUrl
+        ),
+        heroImageUrl: String(
+          cfg.heroImageUrl ??
+            '/assets/aistudio/WhatsApp_Image_2026-12-14_at_10.41.25_PM__4__225c18df.jpeg'
+        ),
+        shippingCost:
+          typeof cfg.shippingCost === 'number' && cfg.shippingCost >= 0
+            ? cfg.shippingCost
+            : 3.5,
+        businessRuc: String(cfg.businessRuc ?? '0999999999001'),
+        businessAddress: String(
+          cfg.businessAddress ?? 'Guayaquil, Ecuador · Envíos a todo el país'
+        ),
+        bankDetails: String(
+          cfg.bankDetails ??
+            'Banco Pichincha · Cuenta de Ahorros · N° 2200000000 · Titular: Babysolecito'
+        ),
+        shippingPolicy: String(
+          cfg.shippingPolicy ??
+            'Envíos asegurados en 24-48h a todo el país. Cambios sin costo por talla dentro de los primeros 7 días con etiqueta intacta.'
+        ),
+        coupons: cleanCoupons,
         socialLinks: cleanSocialLinks,
         adminPin: String(cfg.adminPin ?? '2026'),
       },

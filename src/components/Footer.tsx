@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Globe, Lock, MessageCircle } from 'lucide-react';
+import { Globe, MessageCircle } from 'lucide-react';
 import type { SocialLink, SocialPlatform } from '../types';
 import { buildWhatsAppUrl } from '../utils/commerce';
 
@@ -52,12 +52,13 @@ export const Footer: React.FC<FooterProps> = ({
 }) => {
   const clicksRef = useRef<number[]>([]);
 
+  // 100% hidden CEO entry: 5 consecutive clicks within 5 seconds on "© 2026 Babysolecito"
   const handleCopyrightClick = () => {
     const now = Date.now();
-    const recent = clicksRef.current.filter((t) => now - t < 4000);
+    const recent = clicksRef.current.filter((t) => now - t < 5000);
     recent.push(now);
     clicksRef.current = recent;
-    if (recent.length >= 3) {
+    if (recent.length >= 5) {
       clicksRef.current = [];
       onSecretTrigger();
     }
@@ -69,19 +70,19 @@ export const Footer: React.FC<FooterProps> = ({
   );
 
   return (
-    <footer className="py-12 bg-[#F5EFE6] border-t border-[#3B2D26]/10">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-5 text-xs text-[#766257]">
-        <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
+    <footer className="py-12 pb-28 sm:pb-14 bg-[#F5EFE6] border-t border-[#3B2D26]/10 no-print">
+      <div className="mx-auto max-w-7xl px-5 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-5 text-xs text-[#766257]">
+        <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4 text-center sm:text-left">
           <span className="font-editorial text-lg font-medium text-[#3B2D26]">
             {storeName}
           </span>
           <span aria-hidden="true" className="hidden sm:inline">
             ·
           </span>
-          <span>Suavidad orgánica para los primeros abrazos</span>
+          <span>Algodón orgánico certificado para sus primeros abrazos</span>
         </div>
 
-        {/* Icon-Only Social & WhatsApp Links (zero visible phone numbers) */}
+        {/* Icon-Only Social & WhatsApp Links + 100% hidden copyright admin trigger (NO visible lock/admin button) */}
         <div
           className="flex items-center gap-2.5"
           data-testid="footer-social-icons"
@@ -94,7 +95,7 @@ export const Footer: React.FC<FooterProps> = ({
             data-testid="footer-whatsapp-link"
             aria-label="WhatsApp"
             title="WhatsApp"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#3B2D26]/15 bg-white/85 text-[#3B2D26] hover:bg-[#3B2D26] hover:text-[#FBF8F3] transition-colors"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#3B2D26]/15 bg-white/90 text-[#3B2D26] hover:bg-[#3B2D26] hover:text-[#FBF8F3] transition-colors"
           >
             <MessageCircle className="w-4 h-4" aria-hidden="true" />
           </a>
@@ -108,7 +109,7 @@ export const Footer: React.FC<FooterProps> = ({
               data-testid={`footer-social-${link.platform}`}
               aria-label={link.label}
               title={link.label}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#3B2D26]/15 bg-white/85 text-[#3B2D26] hover:bg-[#3B2D26] hover:text-[#FBF8F3] transition-colors"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#3B2D26]/15 bg-white/90 text-[#3B2D26] hover:bg-[#3B2D26] hover:text-[#FBF8F3] transition-colors"
             >
               <SocialPlatformIcon platform={link.platform} />
             </a>
@@ -118,20 +119,9 @@ export const Footer: React.FC<FooterProps> = ({
             type="button"
             onClick={handleCopyrightClick}
             data-testid="footer-copyright"
-            className="ml-2 text-xs text-[#766257] select-none cursor-pointer bg-transparent border-0 p-1"
+            className="ml-2 text-xs text-[#766257] select-none cursor-default bg-transparent border-0 p-1"
           >
             © 2026 {storeName}
-          </button>
-
-          <button
-            type="button"
-            onClick={onSecretTrigger}
-            data-testid="footer-admin-lock"
-            aria-label="Acceso propietario"
-            title="Modo administrador"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#766257]/55 hover:text-[#3B2D26] hover:bg-white/80 transition-colors cursor-pointer"
-          >
-            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>

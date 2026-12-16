@@ -39,7 +39,7 @@ service cloud.firestore {
       );
     }
 
-    // --- Pillar 2: Validation Blueprints ---
+    // --- Pillar 2 & 5: Validation Blueprints ---
     function isValidSocialList(links) {
       return links is list && links.size() <= 10 && (
         links.size() == 0 || (
@@ -55,6 +55,19 @@ service cloud.firestore {
       );
     }
 
+    function isValidCouponList(coupons) {
+      return coupons is list && coupons.size() <= 15 && (
+        coupons.size() == 0 || (
+          coupons[0] is map &&
+          coupons[0].keys().hasAll(['code', 'discountPercent', 'active']) &&
+          coupons[0].keys().hasOnly(['code', 'discountPercent', 'active']) &&
+          coupons[0].code is string && coupons[0].code.size() >= 2 && coupons[0].code.size() <= 24 &&
+          coupons[0].discountPercent is number && coupons[0].discountPercent >= 1 && coupons[0].discountPercent <= 90 &&
+          coupons[0].active is bool
+        )
+      );
+    }
+
     function isValidStorePublic(data) {
       return data.keys().hasAll([
         'storeName',
@@ -65,6 +78,14 @@ service cloud.firestore {
         'welcomeDiscountPercent',
         'promoBanner',
         'socialLinks',
+        'logoUrl',
+        'heroImageUrl',
+        'shippingCost',
+        'businessRuc',
+        'businessAddress',
+        'bankDetails',
+        'shippingPolicy',
+        'coupons',
         'updatedAt'
       ]) &&
       data.keys().hasOnly([
@@ -76,6 +97,14 @@ service cloud.firestore {
         'welcomeDiscountPercent',
         'promoBanner',
         'socialLinks',
+        'logoUrl',
+        'heroImageUrl',
+        'shippingCost',
+        'businessRuc',
+        'businessAddress',
+        'bankDetails',
+        'shippingPolicy',
+        'coupons',
         'updatedAt'
       ]) &&
       data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80 &&
@@ -87,6 +116,14 @@ service cloud.firestore {
       data.welcomeDiscountPercent is number && data.welcomeDiscountPercent >= 0 && data.welcomeDiscountPercent <= 90 &&
       data.promoBanner is string && data.promoBanner.size() <= 200 &&
       isValidSocialList(data.socialLinks) &&
+      data.logoUrl is string && data.logoUrl.size() <= 350000 &&
+      data.heroImageUrl is string && data.heroImageUrl.size() <= 450000 &&
+      data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 500 &&
+      data.businessRuc is string && data.businessRuc.size() <= 32 &&
+      data.businessAddress is string && data.businessAddress.size() <= 200 &&
+      data.bankDetails is string && data.bankDetails.size() <= 400 &&
+      data.shippingPolicy is string && data.shippingPolicy.size() <= 400 &&
+      isValidCouponList(data.coupons) &&
       data.updatedAt == request.time;
     }
 
@@ -106,12 +143,16 @@ service cloud.firestore {
         'collectionId',
         'gender',
         'price',
+        'compareAtPrice',
+        'costPrice',
         'description',
         'imageUrl',
         'sizes',
+        'stockBySize',
         'fabricDetail',
         'garmentType',
         'garmentColor',
+        'colorName',
         'garmentPattern',
         'sortOrder',
         'updatedAt'
@@ -122,12 +163,16 @@ service cloud.firestore {
         'collectionId',
         'gender',
         'price',
+        'compareAtPrice',
+        'costPrice',
         'description',
         'imageUrl',
         'sizes',
+        'stockBySize',
         'fabricDetail',
         'garmentType',
         'garmentColor',
+        'colorName',
         'garmentPattern',
         'sortOrder',
         'updatedAt'
@@ -138,16 +183,112 @@ service cloud.firestore {
       data.collectionId in ['rayito-de-sol', 'algodon-puro', 'dulce-arruyo', 'bosque-tierno'] &&
       data.gender in ['nina', 'nino', 'unisex'] &&
       data.price is number && data.price > 0 && data.price <= 10000 &&
+      data.compareAtPrice is number && data.compareAtPrice >= 0 && data.compareAtPrice <= 10000 &&
+      data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 10000 &&
       data.description is string && data.description.size() >= 8 && data.description.size() <= 600 &&
       data.imageUrl is string && data.imageUrl.size() <= 450000 &&
-      data.sizes is list && data.sizes.size() >= 1 && data.sizes.size() <= 5 &&
-      data.sizes.hasOnly(['0-3M', '3-6M', '6-12M', '12-18M', '18-24M']) &&
+      data.sizes is list && data.sizes.size() >= 1 && data.sizes.size() <= 7 &&
+      data.sizes.hasOnly(['0-3M', '3-6M', '6-9M', '9-12M', '6-12M', '12-18M', '18-24M']) &&
+      data.stockBySize is map &&
+      data.stockBySize.keys().hasOnly(['0-3M', '3-6M', '6-9M', '9-12M', '6-12M', '12-18M', '18-24M']) &&
       data.fabricDetail is string && data.fabricDetail.size() >= 1 && data.fabricDetail.size() <= 120 &&
       data.garmentType in ['enterito', 'vestido', 'conjunto', 'abrigo', 'pijama'] &&
       data.garmentColor is string && data.garmentColor.size() == 7 &&
       data.garmentColor.matches('^#[0-9a-fA-F]{6}$') &&
+      data.colorName is string && data.colorName.size() >= 1 && data.colorName.size() <= 40 &&
       data.garmentPattern in ['liso', 'rayas', 'lunares', 'flores'] &&
       data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidOrderItems(items) {
+      return items is list && items.size() >= 1 && items.size() <= 30 &&
+      items[0] is map &&
+      items[0].keys().hasAll(['productId', 'name', 'size', 'colorName', 'quantity', 'unitPrice', 'lineTotal', 'imageUrl']) &&
+      items[0].keys().hasOnly(['productId', 'name', 'size', 'colorName', 'quantity', 'unitPrice', 'lineTotal', 'imageUrl']) &&
+      items[0].productId is string && items[0].productId.size() >= 1 && items[0].productId.size() <= 128 &&
+      items[0].name is string && items[0].name.size() >= 1 && items[0].name.size() <= 120 &&
+      items[0].size is string && items[0].size.size() >= 2 && items[0].size.size() <= 12 &&
+      items[0].colorName is string && items[0].colorName.size() >= 1 && items[0].colorName.size() <= 40 &&
+      items[0].quantity is number && items[0].quantity >= 1 && items[0].quantity <= 100 &&
+      items[0].unitPrice is number && items[0].unitPrice > 0 && items[0].unitPrice <= 10000 &&
+      items[0].lineTotal is number && items[0].lineTotal > 0 && items[0].lineTotal <= 50000 &&
+      items[0].imageUrl is string && items[0].imageUrl.size() <= 300;
+    }
+
+    function isValidOrder(data, docId) {
+      return data.keys().hasAll([
+        'id',
+        'orderNumber',
+        'status',
+        'billingType',
+        'customerName',
+        'taxId',
+        'email',
+        'phone',
+        'city',
+        'address',
+        'reference',
+        'giftNote',
+        'paymentMethod',
+        'couponCode',
+        'subtotal',
+        'discountAmount',
+        'shippingCost',
+        'total',
+        'items',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'orderNumber',
+        'status',
+        'billingType',
+        'customerName',
+        'taxId',
+        'email',
+        'phone',
+        'city',
+        'address',
+        'reference',
+        'giftNote',
+        'paymentMethod',
+        'couponCode',
+        'subtotal',
+        'discountAmount',
+        'shippingCost',
+        'total',
+        'items',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id == docId &&
+      isValidId(data.id) &&
+      data.orderNumber is string && data.orderNumber.size() >= 6 && data.orderNumber.size() <= 32 &&
+      data.status in ['Pendiente', 'Pagado', 'Enviado', 'Entregado', 'Cancelado'] &&
+      data.billingType in ['consumidor-final', 'datos-factura'] &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+      data.taxId is string && data.taxId.size() >= 1 && data.taxId.size() <= 32 &&
+      data.email is string && (
+        (data.billingType == 'consumidor-final' && data.email.size() <= 120) ||
+        (data.billingType == 'datos-factura' && data.email.size() >= 5 && data.email.size() <= 120)
+      ) &&
+      data.phone is string && (
+        (data.billingType == 'consumidor-final' && data.phone.size() <= 30) ||
+        (data.billingType == 'datos-factura' && data.phone.size() >= 6 && data.phone.size() <= 30)
+      ) &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
+      data.address is string && data.address.size() >= 4 && data.address.size() <= 240 &&
+      data.reference is string && data.reference.size() <= 200 &&
+      data.giftNote is string && data.giftNote.size() <= 300 &&
+      data.paymentMethod in ['transferencia', 'tarjeta', 'contraentrega'] &&
+      data.couponCode is string && data.couponCode.size() <= 24 &&
+      data.subtotal is number && data.subtotal > 0 && data.subtotal <= 50000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000 &&
+      data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 1000 &&
+      data.total is number && data.total >= 0 && data.total <= 51000 &&
+      isValidOrderItems(data.items) &&
       data.updatedAt == request.time;
     }
 
@@ -172,6 +313,14 @@ service cloud.firestore {
           'welcomeDiscountPercent',
           'promoBanner',
           'socialLinks',
+          'logoUrl',
+          'heroImageUrl',
+          'shippingCost',
+          'businessRuc',
+          'businessAddress',
+          'bankDetails',
+          'shippingPolicy',
+          'coupons',
           'updatedAt'
         ]);
       allow delete: if false;
@@ -199,17 +348,39 @@ service cloud.firestore {
           'collectionId',
           'gender',
           'price',
+          'compareAtPrice',
+          'costPrice',
           'description',
           'imageUrl',
           'sizes',
+          'stockBySize',
           'fabricDetail',
           'garmentType',
           'garmentColor',
+          'colorName',
           'garmentPattern',
           'sortOrder',
           'updatedAt'
         ]);
       allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // --- Customer Orders & Invoices (PII Restricted to Admin) ---
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin() && resource.data.total >= 0;
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().status == 'Pendiente' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(orderId) &&
+        isAdmin() &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().id == existing().id &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isAdmin();
     }
 
     // --- Authorized Admins Registry (Bootstrapped Admin Only) ---

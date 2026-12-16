@@ -1,454 +1,554 @@
-import React, { useState } from 'react';
-import { Check, ShoppingBag } from 'lucide-react';
-import { COLLECTIONS, getCollectionById } from '../data/collections';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, Heart, SlidersHorizontal, X } from 'lucide-react';
+import { COLLECTIONS } from '../data/collections';
 import {
-  ALL_GARMENT_TYPES,
+  ALL_BABY_GENDERS,
+  PDP_SIZE_GRID,
   type BabyGender,
   type BabySize,
+  type CatalogSortOption,
   type CollectionId,
-  type GarmentType3D,
+  type HeaderCategoryTab,
   type Product,
 } from '../types';
-import { formatCurrency } from '../utils/commerce';
+import { formatCurrency, getEffectivePricing } from '../utils/commerce';
 
 interface CatalogSectionProps {
   products: Product[];
-  activeCollectionFilter: CollectionId | 'todas';
-  onFilterChange: (filter: CollectionId | 'todas') => void;
-  activeGenderFilter: BabyGender | 'todos';
-  onGenderFilterChange: (gender: BabyGender | 'todos') => void;
-  onAddToCart: (product: Product, size: BabySize) => void;
+  activeTab: HeaderCategoryTab;
+  searchQuery: string;
+  favoritesOnly: boolean;
+  favoriteIds: string[];
+  onToggleFavorite: (productId: string) => void;
+  onSelectProduct: (product: Product) => void;
+  onResetFilters: () => void;
 }
 
-const GARMENT_LABEL_MAP: Record<GarmentType3D, string> = {
-  enterito: 'Enterito',
-  vestido: 'Vestido',
-  conjunto: 'Conjunto',
-  abrigo: 'Abrigo',
-  pijama: 'Pijama',
-};
-
-const GENDER_LABEL_MAP: Record<BabyGender, string> = {
-  nina: 'Niña',
-  nino: 'Niño',
-  unisex: 'Unisex',
-};
-
-const ProductCard: React.FC<{
-  product: Product;
-  onAddToCart: (product: Product, size: BabySize) => void;
-}> = ({ product, onAddToCart }) => {
-  const [selectedSize, setSelectedSize] = useState<BabySize>(
-    product.sizes[0] ?? '0-3M'
-  );
-  const [justAdded, setJustAdded] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
-  const collection = getCollectionById(product.collectionId);
-
-  const handleAdd = () => {
-    const validSize = product.sizes.includes(selectedSize)
-      ? selectedSize
-      : product.sizes[0] ?? '0-3M';
-    onAddToCart(product, validSize);
-    setJustAdded(true);
-    window.setTimeout(() => setJustAdded(false), 1200);
-  };
-
-  return (
-    <article
-      data-testid={`product-card-${product.id}`}
-      className="flex flex-col rounded-2xl bg-white border border-[#3B2D26]/10 overflow-hidden transition-all duration-200 hover:-translate-y-0.5"
-    >
-      {/* Full-Garment Studio Photo Container */}
-      <div className="relative aspect-[4/5] w-full bg-white overflow-hidden border-b border-[#3B2D26]/8">
-        {!imgFailed && product.imageUrl ? (
-          <img
-            src={product.imageUrl}
-            alt={product.name}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-contain p-3 transition-transform duration-500 hover:scale-[1.03]"
-          />
-        ) : (
-          <div
-            className="w-full h-full flex flex-col items-center justify-center p-6 text-center"
-            style={{ backgroundColor: collection.surfaceHex }}
-          >
-            <svg
-              viewBox="0 0 64 64"
-              className="w-10 h-10 text-[#B88B4E] mb-2"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              aria-hidden="true"
-            >
-              <path d="M22 14c2 4 6 6 10 6s8-2 10-6l10 8-6 10-6-4v22H24V28l-6 4-6-10 10-8z" />
-            </svg>
-            <span className="font-editorial text-xl text-[#3B2D26]">
-              {product.name}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Card Body */}
-      <div className="flex flex-1 flex-col p-5 sm:p-6">
-        {/* Zero-Pill Metadata */}
-        <p className="text-xs text-[#766257] mb-1.5 flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-full border border-[#3B2D26]/20 shrink-0"
-            style={{ backgroundColor: product.garmentColor }}
-            aria-hidden="true"
-          />
-          <span>
-            {GENDER_LABEL_MAP[product.gender ?? 'unisex']} · {collection.name} ·{' '}
-            {GARMENT_LABEL_MAP[product.garmentType]} · {product.fabricDetail}
-          </span>
-        </p>
-
-        <div className="flex items-baseline justify-between gap-3 mb-2">
-          <h3 className="font-editorial text-2xl font-medium text-[#3B2D26] leading-snug">
-            {product.name}
-          </h3>
-          <span className="text-base font-semibold text-[#3B2D26] tabular-nums shrink-0">
-            {formatCurrency(product.price)}
-          </span>
-        </div>
-
-        <p className="text-sm leading-relaxed text-[#766257] mb-5 flex-1">
-          {product.description}
-        </p>
-
-        {/* Size Selector */}
-        <div className="mb-4">
-          <p className="text-xs font-medium text-[#5D4C42] mb-2">
-            Talla del bebé
-          </p>
-          <div
-            className="flex flex-wrap gap-1.5"
-            role="group"
-            aria-label={`Tallas para ${product.name}`}
-          >
-            {product.sizes.map((size) => {
-              const active = selectedSize === size;
-              return (
-                <button
-                  key={size}
-                  type="button"
-                  onClick={() => setSelectedSize(size)}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors min-h-[36px] min-w-[46px] cursor-pointer ${
-                    active
-                      ? 'bg-[#3B2D26] text-[#FBF8F3]'
-                      : 'bg-[#F5EFE6] text-[#5D4C42] hover:bg-[#EBDCC8] hover:text-[#3B2D26]'
-                  }`}
-                >
-                  {size}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Primary Action: Add to Cart */}
-        <div>
-
-          <button
-            type="button"
-            onClick={handleAdd}
-            data-testid={`add-to-cart-${product.id}`}
-            className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors min-h-[44px] cursor-pointer ${
-              justAdded
-                ? 'bg-[#5E755F] text-white'
-                : 'bg-[#3B2D26] text-[#FBF8F3] hover:bg-[#4F3D34]'
-            }`}
-          >
-            {justAdded ? (
-              <>
-                <Check className="w-4 h-4" aria-hidden="true" />
-                <span>Añadida al carrito</span>
-              </>
-            ) : (
-              <>
-                <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-                <span>Añadir al carrito</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-    </article>
-  );
+const SORT_LABELS: Record<CatalogSortOption, string> = {
+  recent: 'Más recientes',
+  'price-asc': 'Menor precio',
+  'price-desc': 'Mayor precio',
+  'discount-desc': 'Mayor descuento',
 };
 
 export const CatalogSection: React.FC<CatalogSectionProps> = ({
   products,
-  activeCollectionFilter,
-  onFilterChange,
-  activeGenderFilter,
-  onGenderFilterChange,
-  onAddToCart,
+  activeTab,
+  searchQuery,
+  favoritesOnly,
+  favoriteIds,
+  onToggleFavorite,
+  onSelectProduct,
+  onResetFilters,
 }) => {
-  const [garmentTypeFilter, setGarmentTypeFilter] = useState<
-    GarmentType3D | 'todos'
-  >('todos');
+  const [sortBy, setSortBy] = useState<CatalogSortOption>('recent');
+  const [sortOpen, setSortOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [genderFilter, setGenderFilter] = useState<BabyGender | 'todos'>('todos');
+  const [sizeFilter, setSizeFilter] = useState<BabySize | 'todas'>('todas');
+  const [collectionFilter, setCollectionFilter] = useState<CollectionId | 'todas'>(
+    'todas'
+  );
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
 
-  const ninaCount = products.filter((p) => p.gender === 'nina').length;
-  const ninoCount = products.filter((p) => p.gender === 'nino').length;
-  const unisexCount = products.filter((p) => p.gender === 'unisex').length;
+  const activeFilterCount =
+    (genderFilter !== 'todos' ? 1 : 0) +
+    (sizeFilter !== 'todas' ? 1 : 0) +
+    (collectionFilter !== 'todas' ? 1 : 0) +
+    (onlyDiscounted ? 1 : 0);
 
-  const filteredProducts = products.filter((p) => {
-    const matchGender =
-      activeGenderFilter === 'todos' ||
-      (p.gender ?? 'unisex') === activeGenderFilter;
-    const matchCol =
-      activeCollectionFilter === 'todas' ||
-      p.collectionId === activeCollectionFilter;
-    const matchType =
-      garmentTypeFilter === 'todos' || p.garmentType === garmentTypeFilter;
-    return matchGender && matchCol && matchType;
-  });
+  const matchesBaseFilters = (
+    p: Product,
+    options: { ignoreGender?: boolean } = {}
+  ): boolean => {
+    const queryLower = searchQuery.trim().toLowerCase();
+
+    if (activeTab === 'recien-nacido') {
+      if (
+        !p.sizes.includes('0-3M') &&
+        !/reci[eé]n\s*nacid|0-3m|cl[ií]nica/i.test(`${p.name} ${p.description}`)
+      ) {
+        return false;
+      }
+    } else if (activeTab === 'bodies') {
+      const isBody =
+        p.garmentType === 'enterito' ||
+        /body|enterito|mameluco/i.test(`${p.name} ${p.description}`);
+      if (!isBody) return false;
+    } else if (activeTab === 'conjuntos') {
+      const isConjunto =
+        p.garmentType === 'conjunto' ||
+        p.garmentType === 'vestido' ||
+        p.garmentType === 'abrigo' ||
+        /conjunto|vestido|c[aá]rdigan|abrigo/i.test(`${p.name} ${p.description}`);
+      if (!isConjunto) return false;
+    }
+
+    if (favoritesOnly && !favoriteIds.includes(p.id)) {
+      return false;
+    }
+
+    if (!options.ignoreGender && genderFilter !== 'todos') {
+      if (p.gender !== genderFilter) {
+        return false;
+      }
+    }
+
+    if (sizeFilter !== 'todas' && !p.sizes.includes(sizeFilter)) {
+      return false;
+    }
+
+    if (collectionFilter !== 'todas' && p.collectionId !== collectionFilter) {
+      return false;
+    }
+
+    if (onlyDiscounted && getEffectivePricing(p).discountPercent <= 0) {
+      return false;
+    }
+
+    if (queryLower) {
+      const haystack =
+        `${p.name} ${p.description} ${p.fabricDetail} ${p.colorName ?? ''} ${p.garmentType}`.toLowerCase();
+      if (!haystack.includes(queryLower)) return false;
+    }
+
+    return true;
+  };
+
+  const sectionCounts = useMemo(() => {
+    const base = products.filter((p) =>
+      matchesBaseFilters(p, { ignoreGender: true })
+    );
+    return {
+      todos: base.length,
+      nina: base.filter((p) => p.gender === 'nina').length,
+      nino: base.filter((p) => p.gender === 'nino').length,
+      unisex: base.filter((p) => p.gender === 'unisex').length,
+    };
+  }, [
+    products,
+    activeTab,
+    favoritesOnly,
+    favoriteIds,
+    sizeFilter,
+    collectionFilter,
+    onlyDiscounted,
+    searchQuery,
+  ]);
+
+  const filteredProducts = useMemo(() => {
+    const list = products.filter((p) => matchesBaseFilters(p));
+
+    if (sortBy === 'price-asc') {
+      return [...list].sort((a, b) => a.price - b.price);
+    }
+    if (sortBy === 'price-desc') {
+      return [...list].sort((a, b) => b.price - a.price);
+    }
+    if (sortBy === 'discount-desc') {
+      return [...list].sort(
+        (a, b) =>
+          getEffectivePricing(b).discountPercent -
+          getEffectivePricing(a).discountPercent
+      );
+    }
+    return list;
+  }, [
+    products,
+    activeTab,
+    favoritesOnly,
+    favoriteIds,
+    genderFilter,
+    sizeFilter,
+    collectionFilter,
+    onlyDiscounted,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const handleClearAll = () => {
+    setGenderFilter('todos');
+    setSizeFilter('todas');
+    setCollectionFilter('todas');
+    setOnlyDiscounted(false);
+    onResetFilters();
+  };
+
+  const SECTION_TABS: Array<{
+    id: BabyGender | 'todos';
+    label: string;
+    count: number;
+  }> = [
+    { id: 'todos', label: 'Todo', count: sectionCounts.todos },
+    { id: 'nino', label: 'Niños', count: sectionCounts.nino },
+    { id: 'nina', label: 'Niñas', count: sectionCounts.nina },
+    { id: 'unisex', label: 'Unisex', count: sectionCounts.unisex },
+  ];
 
   return (
     <section
       id="catalogo"
-      className="py-16 sm:py-24 border-b border-[#3B2D26]/10"
-      style={{ backgroundColor: 'var(--bs-bg)' }}
+      className="py-12 px-5 sm:px-10 mx-auto max-w-7xl space-y-8"
+      data-testid="catalog-section"
     >
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col gap-6 mb-10">
-          <div>
-            <p className="text-xs uppercase tracking-[0.16em] text-[#766257] mb-2">
-              Stock Completo Boutique · Todo a $10.00
-            </p>
-            <h2 className="font-editorial text-3xl sm:text-4xl font-medium text-[#3B2D26]">
-              Colección completa de algodón orgánico para tu bebé
-            </h2>
-          </div>
+      {/* Dedicated Visible Sections Bar: Todo · Niños · Niñas · Unisex */}
+      <nav
+        aria-label="Secciones por bebé"
+        data-testid="catalog-gender-sections"
+        className="flex flex-wrap items-center gap-x-4 sm:gap-x-9 gap-y-2 border-b border-[#3B2D26]/12"
+      >
+        {SECTION_TABS.map((sec) => {
+          const active = genderFilter === sec.id;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => setGenderFilter(sec.id)}
+              data-testid={`section-tab-${sec.id}`}
+              aria-pressed={active}
+              className={`inline-flex items-baseline gap-1 pb-3 -mb-px border-b-2 text-[11px] sm:text-sm font-medium uppercase tracking-[0.08em] sm:tracking-[0.14em] whitespace-nowrap transition-colors cursor-pointer ${
+                active
+                  ? 'border-[#3B2D26] text-[#3B2D26] font-semibold'
+                  : 'border-transparent text-[#6E5C52] hover:text-[#3B2D26]'
+              }`}
+            >
+              <span>{sec.label}</span>
+              <span className="text-[10px] sm:text-[11px] font-mono-tabular font-normal text-[#8C7A70]">
+                ({sec.count})
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
-          {/* Dedicated Sección Niña y Niño Cards */}
-          <div
-            className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-            aria-label="Secciones Niña y Niño"
+      {/* Top H&M Baby Utility Bar: ORDENAR POR + left, FILTRO right */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#3B2D26]/12">
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setSortOpen((v) => !v)}
+            data-testid="catalog-sort-button"
+            className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#3B2D26] hover:text-[#9A7138] py-2 cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={() =>
-                onGenderFilterChange(
-                  activeGenderFilter === 'nina' ? 'todos' : 'nina'
-                )
-              }
-              data-testid="section-card-nina"
-              className={`group text-left rounded-2xl border p-5 sm:p-6 transition-all cursor-pointer ${
-                activeGenderFilter === 'nina'
-                  ? 'border-[#A66F68] bg-[#F7EBE7] ring-1 ring-[#A66F68]/40'
-                  : 'border-[#3B2D26]/12 bg-[#FAF2EF] hover:border-[#A66F68]/60'
-              }`}
+            <span>ORDENAR POR +</span>
+            <span className="hidden sm:inline font-normal normal-case tracking-normal text-[#766257]">
+              ({SORT_LABELS[sortBy]})
+            </span>
+            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          {sortOpen && (
+            <div
+              className="absolute left-0 top-full mt-2 w-52 rounded-xl bg-white border border-[#3B2D26]/12 shadow-lg py-1.5 z-30"
+              role="menu"
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[11px] uppercase tracking-[0.16em] text-[#8E5B55]">
-                  Sección Especial
-                </span>
-                <span className="font-mono-tabular text-xs font-medium text-[#766257]">
-                  {ninaCount} prendas
-                </span>
-              </div>
-              <h3 className="font-editorial text-2xl sm:text-3xl font-medium text-[#3B2D26] mt-1">
-                Bebé Niña
-              </h3>
-              <p className="text-xs sm:text-sm text-[#6E5951] mt-1">
-                Vestidos, lazos delicados, flores y tonos rosa empolvado.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onGenderFilterChange(
-                  activeGenderFilter === 'nino' ? 'todos' : 'nino'
-                )
-              }
-              data-testid="section-card-nino"
-              className={`group text-left rounded-2xl border p-5 sm:p-6 transition-all cursor-pointer ${
-                activeGenderFilter === 'nino'
-                  ? 'border-[#5E755F] bg-[#EAF0F4] ring-1 ring-[#5E755F]/40'
-                  : 'border-[#3B2D26]/12 bg-[#F1F5F8] hover:border-[#5E755F]/60'
-              }`}
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[11px] uppercase tracking-[0.16em] text-[#4E6476]">
-                  Sección Especial
-                </span>
-                <span className="font-mono-tabular text-xs font-medium text-[#5A6B78]">
-                  {ninoCount} prendas
-                </span>
-              </div>
-              <h3 className="font-editorial text-2xl sm:text-3xl font-medium text-[#3B2D26] mt-1">
-                Bebé Niño
-              </h3>
-              <p className="text-xs sm:text-sm text-[#586672] mt-1">
-                Azules serenos, denim suave, avioncitos, ositos y diseños clásicos.
-              </p>
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            {/* Gender Filter Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div
-                className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-[#F5EFE6] border border-[#3B2D26]/10 self-start"
-                role="tablist"
-                aria-label="Filtrar por sección niño o niña"
-              >
+              {(Object.keys(SORT_LABELS) as CatalogSortOption[]).map((key) => (
                 <button
+                  key={key}
                   type="button"
-                  role="tab"
-                  aria-selected={activeGenderFilter === 'todos'}
-                  onClick={() => onGenderFilterChange('todos')}
-                  data-testid="gender-tab-todos"
-                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                    activeGenderFilter === 'todos'
-                      ? 'bg-white text-[#3B2D26] shadow-xs'
-                      : 'text-[#766257] hover:text-[#3B2D26]'
+                  onClick={() => {
+                    setSortBy(key);
+                    setSortOpen(false);
+                  }}
+                  className={`w-full text-left px-4 py-2 text-xs transition-colors cursor-pointer ${
+                    sortBy === key
+                      ? 'bg-[#F5EFE6] font-semibold text-[#3B2D26]'
+                      : 'text-[#5D4C42] hover:bg-[#FBF8F3]'
                   }`}
                 >
-                  Todas ({products.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGenderFilter === 'nina'}
-                  onClick={() => onGenderFilterChange('nina')}
-                  data-testid="gender-tab-nina"
-                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                    activeGenderFilter === 'nina'
-                      ? 'bg-white text-[#3B2D26] shadow-xs'
-                      : 'text-[#766257] hover:text-[#3B2D26]'
-                  }`}
-                >
-                  Niña ({ninaCount})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGenderFilter === 'nino'}
-                  onClick={() => onGenderFilterChange('nino')}
-                  data-testid="gender-tab-nino"
-                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                    activeGenderFilter === 'nino'
-                      ? 'bg-white text-[#3B2D26] shadow-xs'
-                      : 'text-[#766257] hover:text-[#3B2D26]'
-                  }`}
-                >
-                  Niño ({ninoCount})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGenderFilter === 'unisex'}
-                  onClick={() => onGenderFilterChange('unisex')}
-                  data-testid="gender-tab-unisex"
-                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                    activeGenderFilter === 'unisex'
-                      ? 'bg-white text-[#3B2D26] shadow-xs'
-                      : 'text-[#766257] hover:text-[#3B2D26]'
-                  }`}
-                >
-                  Unisex ({unisexCount})
-                </button>
-              </div>
-
-              {/* Secondary Garment Category Filter */}
-              <div className="flex items-center gap-2 self-start lg:self-auto">
-                <label
-                  htmlFor="catalog-garment-filter"
-                  className="text-xs font-medium text-[#5D4C42] whitespace-nowrap"
-                >
-                  Categoría:
-                </label>
-                <select
-                  id="catalog-garment-filter"
-                  value={garmentTypeFilter}
-                  onChange={(e) =>
-                    setGarmentTypeFilter(
-                      e.target.value as GarmentType3D | 'todos'
-                    )
-                  }
-                  className="rounded-xl border border-[#3B2D26]/15 bg-white px-3.5 py-2 text-xs font-medium text-[#3B2D26] min-h-[40px] cursor-pointer"
-                >
-                  <option value="todos">Todos los modelos</option>
-                  {ALL_GARMENT_TYPES.map((gt) => (
-                    <option key={gt.id} value={gt.id}>
-                      {gt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Collection Filter Tabs */}
-            <div className="inline-flex flex-wrap lg:flex-nowrap items-center gap-1.5 p-1.5 rounded-xl bg-[#F5EFE6] border border-[#3B2D26]/10 self-start">
-              <button
-                type="button"
-                onClick={() => onFilterChange('todas')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                  activeCollectionFilter === 'todas'
-                    ? 'bg-white text-[#3B2D26] shadow-xs'
-                    : 'text-[#766257] hover:text-[#3B2D26]'
-                }`}
-              >
-                Todas las colecciones
-              </button>
-              {COLLECTIONS.map((col) => (
-                <button
-                  key={col.id}
-                  type="button"
-                  onClick={() => onFilterChange(col.id)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
-                    activeCollectionFilter === col.id
-                      ? 'bg-white text-[#3B2D26] shadow-xs'
-                      : 'text-[#766257] hover:text-[#3B2D26]'
-                  }`}
-                >
-                  {col.name}
+                  {SORT_LABELS[key]}
                 </button>
               ))}
             </div>
-          </div>
+          )}
         </div>
 
-        {filteredProducts.length === 0 ? (
-          <div className="rounded-2xl border border-[#3B2D26]/10 bg-white p-12 text-center">
-            <p className="font-editorial text-2xl text-[#3B2D26] mb-2">
-              No hay prendas con esa combinación de filtros
-            </p>
-            <p className="text-sm text-[#766257] mb-4">
-              Muestra todo el catálogo disponible para descubrir las prendas orgánicas a $10.00.
-            </p>
+        <div className="flex items-center gap-4">
+          <span className="text-xs text-[#766257] font-mono-tabular hidden sm:inline">
+            {filteredProducts.length} prendas
+          </span>
+          <button
+            type="button"
+            onClick={() => setFilterOpen((v) => !v)}
+            data-testid="catalog-filter-button"
+            className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#3B2D26] hover:text-[#9A7138] py-2 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              FILTRO{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Expandable Filter Panel */}
+      {filterOpen && (
+        <div
+          className="rounded-2xl bg-white border border-[#3B2D26]/12 p-5 sm:p-6 space-y-5"
+          data-testid="catalog-filter-panel"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#3B2D26]">
+              Filtrar prendas
+            </h2>
             <button
               type="button"
-              onClick={() => {
-                onGenderFilterChange('todos');
-                onFilterChange('todas');
-                setGarmentTypeFilter('todos');
-              }}
-              className="rounded-lg bg-[#3B2D26] px-5 py-2.5 text-sm font-medium text-[#FBF8F3] cursor-pointer"
+              onClick={() => setFilterOpen(false)}
+              aria-label="Cerrar filtros"
+              className="p-1.5 rounded-lg text-[#5D4C42] hover:bg-[#F5EFE6] cursor-pointer"
             >
-              Ver todas las prendas
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-            {filteredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onAddToCart={onAddToCart}
-              />
-            ))}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div>
+              <p className="text-xs font-medium text-[#766257] mb-2">Sección</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGenderFilter('todos')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    genderFilter === 'todos'
+                      ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                      : 'bg-[#F5EFE6] text-[#5D4C42]'
+                  }`}
+                >
+                  Todos
+                </button>
+                {ALL_BABY_GENDERS.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGenderFilter(g.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                      genderFilter === g.id
+                        ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                        : 'bg-[#F5EFE6] text-[#5D4C42]'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-[#766257] mb-2">Talla</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSizeFilter('todas')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sizeFilter === 'todas'
+                      ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                      : 'bg-[#F5EFE6] text-[#5D4C42]'
+                  }`}
+                >
+                  Todas
+                </button>
+                {PDP_SIZE_GRID.map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setSizeFilter(sz)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                      sizeFilter === sz
+                        ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                        : 'bg-[#F5EFE6] text-[#5D4C42]'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-[#766257] mb-2">Colección</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCollectionFilter('todas')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    collectionFilter === 'todas'
+                      ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                      : 'bg-[#F5EFE6] text-[#5D4C42]'
+                  }`}
+                >
+                  Todas
+                </button>
+                {COLLECTIONS.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => setCollectionFilter(col.id)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                      collectionFilter === col.id
+                        ? 'bg-[#3B2D26] text-[#FBF8F3]'
+                        : 'bg-[#F5EFE6] text-[#5D4C42]'
+                    }`}
+                  >
+                    {col.name}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#3B2D26]/10">
+            <label className="inline-flex items-center gap-2 text-xs text-[#3B2D26] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyDiscounted}
+                onChange={(e) => setOnlyDiscounted(e.target.checked)}
+                className="rounded border-[#3B2D26]/30 accent-[#3B2D26]"
+              />
+              <span>Solo prendas con descuento</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="text-xs font-medium text-[#6E5C52] hover:text-[#3B2D26] underline cursor-pointer"
+            >
+              Restablecer filtros
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active filter status note */}
+      {(favoritesOnly || searchQuery.trim() || activeTab !== 'todo' || activeFilterCount > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E5C52]">
+          <span>
+            Mostrando {filteredProducts.length} prenda{filteredProducts.length === 1 ? '' : 's'}
+            {favoritesOnly ? ' guardadas en Favoritos' : ''}
+            {searchQuery.trim() ? ` para “${searchQuery.trim()}”` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="underline hover:text-[#3B2D26] cursor-pointer"
+          >
+            Ver todo el catálogo
+          </button>
+        </div>
+      )}
+
+      {/* Strictly Uniform H&M Baby Grid: 2 cols mobile, 4 cols desktop */}
+      {filteredProducts.length === 0 ? (
+        <div className="rounded-2xl bg-white border border-[#3B2D26]/10 p-12 text-center space-y-3">
+          <p className="font-editorial text-2xl text-[#3B2D26]">
+            No encontramos prendas con ese filtro
+          </p>
+          <p className="text-sm text-[#766257]">
+            Prueba limpiando los filtros o explorando toda la colección orgánica.
+          </p>
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="mt-2 inline-flex items-center justify-center rounded-full bg-[#3B2D26] px-6 py-2.5 text-xs font-medium text-[#FBF8F3] cursor-pointer"
+          >
+            Ver todo el catálogo
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
+          {filteredProducts.map((product) => {
+            const isFav = favoriteIds.includes(product.id);
+            const pricing = getEffectivePricing(product);
+
+            return (
+              <article
+                key={product.id}
+                data-testid={`product-card-${product.id}`}
+                onClick={() => onSelectProduct(product)}
+                className="group cursor-pointer flex flex-col"
+              >
+                {/* Uniform 3:4 Image Frame */}
+                <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#F5EFE6]">
+                  {product.imageUrl ? (
+                    <img
+                      src={product.imageUrl}
+                      alt={product.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full flex items-center justify-center"
+                      style={{ backgroundColor: product.garmentColor || '#F5EFE6' }}
+                    >
+                      <span className="font-editorial text-sm text-[#3B2D26]/70 px-4 text-center">
+                        {product.name}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Top-Right Heart Icon */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(product.id);
+                    }}
+                    data-testid={`fav-btn-${product.id}`}
+                    aria-label={
+                      isFav ? `Quitar ${product.name} de favoritos` : `Guardar ${product.name} en favoritos`
+                    }
+                    className="absolute top-2.5 right-2.5 w-9 h-9 rounded-full bg-white/85 backdrop-blur-sm flex items-center justify-center text-[#3B2D26] hover:bg-white transition-colors shadow-xs cursor-pointer"
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${isFav ? 'fill-[#A63A2B] text-[#A63A2B]' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {/* Bottom-Left Dark Discount Tag (only when discounted) */}
+                  {pricing.discountPercent > 0 && (
+                    <span className="absolute bottom-2.5 left-2.5 rounded-md bg-[#1C1613]/85 px-2 py-0.5 text-[11px] font-mono-tabular font-semibold text-[#FBF8F3]">
+                      -{pricing.discountPercent}%
+                    </span>
+                  )}
+                </div>
+
+                {/* Uniform Metadata Block Below Photo */}
+                <div className="pt-3 space-y-1.5">
+                  <h3 className="text-xs font-medium uppercase tracking-[0.05em] text-[#3B2D26] line-clamp-2 min-h-[2rem] leading-snug">
+                    {product.name}
+                  </h3>
+
+                  <div className="flex items-baseline gap-2 font-mono-tabular">
+                    <span
+                      className={`text-sm font-semibold ${
+                        pricing.compareAtPrice ? 'text-[#A63A2B]' : 'text-[#3B2D26]'
+                      }`}
+                    >
+                      {formatCurrency(pricing.currentPrice)}
+                    </span>
+                    {pricing.compareAtPrice && (
+                      <span className="text-xs text-[#8C7A70] line-through">
+                        {formatCurrency(pricing.compareAtPrice)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Color Swatch Dots */}
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <span
+                      className="w-3 h-3 rounded-full border border-[#3B2D26]/25"
+                      style={{ backgroundColor: product.garmentColor || '#F5EFE2' }}
+                      aria-hidden="true"
+                    />
+                    <span className="w-3 h-3 rounded-full border border-[#3B2D26]/15 bg-[#F5EFE2]" aria-hidden="true" />
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 };

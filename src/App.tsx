@@ -1,41 +1,53 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { COLLECTIONS, getCollectionById } from './data/collections';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_CONFIG } from './data/defaultStore';
 import { auth, googleProvider } from './firebase';
 import type {
-  BabyGender,
   BabySize,
   CartItem,
-  CollectionId,
+  HeaderCategoryTab,
+  OrderInvoice,
+  OrderStatus,
   Product,
   StoreConfig,
   StoreSnapshot,
 } from './types';
-import { calculateCartTotals } from './utils/commerce';
 import {
+  calculateCartTotals,
+  deductInventoryForOrder,
+  validateCouponCode,
+} from './utils/commerce';
+import {
+  createOrderInCloud,
   deleteProductFromCloud,
   fetchAdminCloudState,
+  fetchAdminOrders,
   publishFullCatalogToCloud,
   publishStoreConfigToCloud,
   saveProductToCloud,
   subscribePublicStore,
+  updateOrderStatusInCloud,
 } from './utils/firebaseStore';
 import { HeaderBar } from './components/HeaderBar';
 import { HeroSection } from './components/HeroSection';
 import { CatalogSection } from './components/CatalogSection';
-import { CheckoutSection } from './components/CheckoutSection';
+import { ProductDetailView } from './components/ProductDetailView';
+import { CheckoutInvoiceView } from './components/CheckoutInvoiceView';
 import { CartDrawer } from './components/CartDrawer';
 import { AdvisorChatBubble } from './components/AdvisorChatBubble';
 import { Footer } from './components/Footer';
 import { AdminModal } from './components/AdminModal';
 
 const STORAGE_KEYS = {
-  config: 'babysolecito_store_config_v5',
-  products: 'babysolecito_products_v5',
+  config: 'babysolecito_store_config_v6',
+  products: 'babysolecito_products_v6',
   cart: 'babysolecito_cart_v3',
   giftNote: 'babysolecito_gift_note_v1',
+  favorites: 'babysolecito_favorites_v1',
+  orders: 'babysolecito_orders_v1',
 };
+
+type ViewMode = 'storefront' | 'product' | 'checkout';
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -53,9 +65,20 @@ export default function App() {
     return {
       ...DEFAULT_STORE_CONFIG,
       ...saved,
+      logoUrl:
+        !saved.logoUrl ||
+        saved.logoUrl === '/assets/babysolecito-logo.jpg' ||
+        saved.logoUrl === '/assets/babysolecito-sun-logo.jpg'
+          ? DEFAULT_STORE_CONFIG.logoUrl
+          : saved.logoUrl,
+      coupons:
+        Array.isArray(saved.coupons) && saved.coupons.length > 0
+          ? saved.coupons
+          : DEFAULT_STORE_CONFIG.coupons,
       socialLinks: Array.isArray(saved.socialLinks) ? saved.socialLinks : [],
     };
   });
+
   const [products, setProducts] = useState<Product[]>(() =>
     readStorage(STORAGE_KEYS.products, DEFAULT_PRODUCTS)
   );
@@ -65,6 +88,12 @@ export default function App() {
   const [giftNote, setGiftNote] = useState<string>(() =>
     readStorage(STORAGE_KEYS.giftNote, '')
   );
+  const [favorites, setFavorites] = useState<string[]>(() =>
+    readStorage(STORAGE_KEYS.favorites, [])
+  );
+  const [orders, setOrders] = useState<OrderInvoice[]>(() =>
+    readStorage(STORAGE_KEYS.orders, [])
+  );
 
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
@@ -73,34 +102,21 @@ export default function App() {
     text: string;
   } | null>(null);
 
-  const [activeCollectionId, setActiveCollectionId] = useState<CollectionId>(
-    () => products[0]?.collectionId ?? COLLECTIONS[0].id
-  );
-  const [catalogFilter, setCatalogFilter] = useState<CollectionId | 'todas'>(
-    'todas'
-  );
-  const [genderFilter, setGenderFilter] = useState<BabyGender | 'todos'>(
-    'todos'
-  );
+  const [viewMode, setViewMode] = useState<ViewMode>('storefront');
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<HeaderCategoryTab>('todo');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [appliedCouponCode, setAppliedCouponCode] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
 
-  const activeCollection = useMemo(
-    () => getCollectionById(activeCollectionId),
-    [activeCollectionId]
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedProductId) ?? null,
+    [products, selectedProductId]
   );
 
-  // Sync page CSS variables smoothly with active collection theme
-  useEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--bs-bg', activeCollection.bgHex);
-    root.style.setProperty('--bs-surface-warm', activeCollection.surfaceHex);
-    root.style.setProperty('--bs-accent', activeCollection.accentHex);
-    root.style.setProperty('--bs-accent-deep', activeCollection.accentDeepHex);
-    root.style.setProperty('--bs-accent-soft', activeCollection.softTintHex);
-  }, [activeCollection]);
-
-  // Persist local cache
+  // Persist local caches
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEYS.config, JSON.stringify(config));
@@ -111,10 +127,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.products,
-        JSON.stringify(products)
-      );
+      window.localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(products));
     } catch {
       // Ignore quota issues
     }
@@ -130,14 +143,27 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.giftNote,
-        JSON.stringify(giftNote)
-      );
+      window.localStorage.setItem(STORAGE_KEYS.giftNote, JSON.stringify(giftNote));
     } catch {
       // Ignore quota issues
     }
   }, [giftNote]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(favorites));
+    } catch {
+      // Ignore quota issues
+    }
+  }, [favorites]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
+    } catch {
+      // Ignore quota issues
+    }
+  }, [orders]);
 
   // Real-time Firestore listener for all visitors & customers
   useEffect(() => {
@@ -156,15 +182,31 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Firebase Auth listener for store owner
+  // Firebase Auth listener for store owner + load cloud orders when signed in
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCloudUser(user);
+      if (user?.email === 'juan.sanabria@uees.edu.ec') {
+        void fetchAdminOrders()
+          .then((cloudOrders) => {
+            setOrders((localOrders) => {
+              const merged = new Map<string, OrderInvoice>();
+              localOrders.forEach((o) => merged.set(o.id, o));
+              cloudOrders.forEach((o) => merged.set(o.id, o));
+              return Array.from(merged.values()).sort((a, b) =>
+                b.createdAt.localeCompare(a.createdAt)
+              );
+            });
+          })
+          .catch(() => {
+            // Keep local orders if cloud read fails
+          });
+      }
     });
     return unsubscribe;
   }, []);
 
-  // Secret #admin / ?admin=1 listener + Ctrl/Cmd+Shift+A shortcut + ?autostart=1 support
+  // Secret #admin / ?admin=1 listener + Ctrl/Cmd+Shift+A shortcut
   useEffect(() => {
     const checkHashOrQuery = () => {
       const params = new URLSearchParams(window.location.search);
@@ -183,32 +225,79 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      document.getElementById('catalogo')?.scrollIntoView({ behavior: 'auto' });
-    }
-
     return () => {
       window.removeEventListener('hashchange', checkHashOrQuery);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
-  const cartSummary = useMemo(
-    () =>
-      calculateCartTotals(cartItems, products, config.welcomeDiscountPercent),
-    [cartItems, products, config.welcomeDiscountPercent]
+  const activeCoupon = useMemo(
+    () => validateCouponCode(appliedCouponCode, config.coupons ?? []),
+    [appliedCouponCode, config.coupons]
   );
 
-  const handleEnterShop = () => {
-    document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
+  const bagSummary = useMemo(
+    () =>
+      calculateCartTotals(
+        cartItems,
+        products,
+        config.welcomeDiscountPercent,
+        activeCoupon?.discountPercent ?? 0,
+        config.shippingCost,
+        false
+      ),
+    [cartItems, products, config.welcomeDiscountPercent, activeCoupon, config.shippingCost]
+  );
+
+  const invoiceSummary = useMemo(
+    () =>
+      calculateCartTotals(
+        cartItems,
+        products,
+        config.welcomeDiscountPercent,
+        activeCoupon?.discountPercent ?? 0,
+        config.shippingCost,
+        true
+      ),
+    [cartItems, products, config.welcomeDiscountPercent, activeCoupon, config.shippingCost]
+  );
+
+  const handleToggleFavorite = (productId: string) => {
+    setFavorites((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId]
+    );
   };
 
-  const handleCatalogFilterChange = (filter: CollectionId | 'todas') => {
-    setCatalogFilter(filter);
-    if (filter !== 'todas') {
-      setActiveCollectionId(filter);
-    }
+  const handleNavigateHome = () => {
+    setViewMode('storefront');
+    setSelectedProductId(null);
+    setFavoritesOnly(false);
+    setActiveTab('todo');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectNavTab = (tab: HeaderCategoryTab) => {
+    setActiveTab(tab);
+    setFavoritesOnly(false);
+    setViewMode('storefront');
+    window.setTimeout(() => {
+      document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+  };
+
+  const handleToggleFavoritesView = () => {
+    setFavoritesOnly((prev) => !prev);
+    setViewMode('storefront');
+    window.setTimeout(() => {
+      document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+  };
+
+  const handleSelectProduct = (product: Product) => {
+    setSelectedProductId(product.id);
+    setViewMode('product');
   };
 
   const handleAddToCart = (product: Product, size: BabySize) => {
@@ -249,6 +338,76 @@ export default function App() {
     );
   };
 
+  const handleSubmitOrder = async (order: OrderInvoice) => {
+    setOrders((prev) => [order, ...prev]);
+    setCartItems([]);
+    setAppliedCouponCode('');
+    setGiftNote('');
+    try {
+      await createOrderInCloud(order);
+    } catch {
+      // Order remains persisted locally & dispatched to WhatsApp if offline
+    }
+  };
+
+  const handleUpdateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
+    const existing = orders.find((o) => o.id === orderId);
+    const shouldDeductStock =
+      existing && existing.status !== 'Pagado' && nextStatus === 'Pagado';
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? { ...o, status: nextStatus, updatedAt: new Date().toISOString() }
+          : o
+      )
+    );
+
+    if (shouldDeductStock && existing) {
+      const updatedProducts = deductInventoryForOrder(products, existing.items);
+      setProducts(updatedProducts);
+      if (cloudUser) {
+        for (const item of existing.items) {
+          const idx = updatedProducts.findIndex((p) => p.id === item.productId);
+          if (idx >= 0) {
+            void saveProductToCloud(updatedProducts[idx], idx).catch(() => {});
+          }
+        }
+      }
+    }
+
+    if (cloudUser) {
+      try {
+        await updateOrderStatusInCloud(orderId, nextStatus);
+      } catch {
+        setCloudFeedback({
+          type: 'err',
+          text: 'Estado actualizado localmente, pero falló la sincronización en la nube.',
+        });
+      }
+    }
+  };
+
+  const handleRefreshOrders = async () => {
+    if (!cloudUser) return;
+    try {
+      const cloudOrders = await fetchAdminOrders();
+      setOrders((localOrders) => {
+        const merged = new Map<string, OrderInvoice>();
+        localOrders.forEach((o) => merged.set(o.id, o));
+        cloudOrders.forEach((o) => merged.set(o.id, o));
+        return Array.from(merged.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        );
+      });
+    } catch {
+      setCloudFeedback({
+        type: 'err',
+        text: 'No se pudieron actualizar los pedidos desde la nube.',
+      });
+    }
+  };
+
   const handleConnectCloud = async (): Promise<boolean> => {
     setCloudBusy(true);
     setCloudFeedback(null);
@@ -286,7 +445,10 @@ export default function App() {
           type: 'err',
           text: 'Tu navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes o abre la tienda en una pestaña nueva.',
         });
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
         setCloudFeedback({
           type: 'err',
           text: 'Cerraste la ventana de Google antes de terminar. Intenta de nuevo.',
@@ -411,75 +573,126 @@ export default function App() {
   };
 
   return (
-    <div
-      className="min-h-screen flex flex-col transition-colors duration-700"
-      data-active-collection={activeCollection.id}
-    >
+    <div className="min-h-screen flex flex-col bg-[#FBF8F3] text-[#3B2D26]">
       <HeaderBar
         storeName={config.storeName}
-        itemCount={cartSummary.itemCount}
+        logoUrl={config.logoUrl}
+        itemCount={bagSummary.itemCount}
+        favoritesCount={favorites.length}
+        favoritesActive={favoritesOnly}
+        activeTab={activeTab}
+        searchQuery={searchQuery}
+        onSelectTab={handleSelectNavTab}
+        onSearchChange={(q) => {
+          setSearchQuery(q);
+          if (viewMode !== 'storefront') setViewMode('storefront');
+        }}
+        onToggleFavoritesOnly={handleToggleFavoritesView}
         onOpenCart={() => setCartOpen(true)}
-        onSelectGenderSection={setGenderFilter}
+        onNavigateHome={handleNavigateHome}
       />
 
       <main className="flex-1">
-        <HeroSection
-          storeName={config.storeName}
-          headline={config.heroHeadline}
-          subheadline={config.heroSubheadline}
-          welcomeDiscountPercent={config.welcomeDiscountPercent}
-          promoBanner={config.promoBanner}
-          productCount={products.length}
-          onEnterShop={handleEnterShop}
-        />
+        {viewMode === 'storefront' && (
+          <div className="space-y-4 pb-20">
+            <HeroSection
+              storeName={config.storeName}
+              headline={config.heroHeadline}
+              subheadline={config.heroSubheadline}
+              heroImageUrl={config.heroImageUrl}
+              onEnterShop={() =>
+                document
+                  .getElementById('catalogo')
+                  ?.scrollIntoView({ behavior: 'smooth' })
+              }
+            />
 
-        <CatalogSection
-          products={products}
-          activeCollectionFilter={catalogFilter}
-          onFilterChange={handleCatalogFilterChange}
-          activeGenderFilter={genderFilter}
-          onGenderFilterChange={setGenderFilter}
-          onAddToCart={handleAddToCart}
-        />
+            <CatalogSection
+              products={products}
+              activeTab={activeTab}
+              searchQuery={searchQuery}
+              favoritesOnly={favoritesOnly}
+              favoriteIds={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              onSelectProduct={handleSelectProduct}
+              onResetFilters={() => {
+                setActiveTab('todo');
+                setSearchQuery('');
+                setFavoritesOnly(false);
+              }}
+            />
+          </div>
+        )}
 
-        <CheckoutSection
-          storeName={config.storeName}
-          editorialQuote={config.editorialQuote}
-          whatsappNumber={config.whatsappNumber}
-          summary={cartSummary}
-          giftNote={giftNote}
-          onGiftNoteChange={setGiftNote}
-          onUpdateQuantity={handleUpdateQuantity}
-          onRemoveItem={handleRemoveItem}
-        />
+        {viewMode === 'product' && selectedProduct && (
+          <ProductDetailView
+            product={selectedProduct}
+            config={config}
+            isFavorite={favorites.includes(selectedProduct.id)}
+            onToggleFavorite={handleToggleFavorite}
+            onBack={() => {
+              setViewMode('storefront');
+              setSelectedProductId(null);
+            }}
+            onAddToCart={handleAddToCart}
+            onOpenCart={() => setCartOpen(true)}
+          />
+        )}
+
+        {viewMode === 'checkout' && (
+          <CheckoutInvoiceView
+            config={config}
+            summary={invoiceSummary}
+            giftNote={giftNote}
+            appliedCouponCode={activeCoupon?.code ?? ''}
+            onApplyCouponCode={setAppliedCouponCode}
+            onGiftNoteChange={setGiftNote}
+            onBackToCatalog={() => {
+              setViewMode('storefront');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSubmitOrder={handleSubmitOrder}
+          />
+        )}
       </main>
 
-      <Footer
-        storeName={config.storeName}
-        whatsappNumber={config.whatsappNumber}
-        socialLinks={config.socialLinks ?? []}
-        onSecretTrigger={() => setAdminOpen(true)}
-      />
+      {viewMode !== 'product' && (
+        <Footer
+          storeName={config.storeName}
+          whatsappNumber={config.whatsappNumber}
+          socialLinks={config.socialLinks ?? []}
+          onSecretTrigger={() => setAdminOpen(true)}
+        />
+      )}
 
       <CartDrawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
-        storeName={config.storeName}
-        whatsappNumber={config.whatsappNumber}
-        summary={cartSummary}
+        summary={bagSummary}
         giftNote={giftNote}
         onGiftNoteChange={setGiftNote}
+        coupons={config.coupons ?? []}
+        appliedCouponCode={activeCoupon?.code ?? ''}
+        onApplyCouponCode={setAppliedCouponCode}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
+        onProceedToCheckout={() => {
+          setCartOpen(false);
+          setViewMode('checkout');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
-      {!adminOpen && <AdvisorChatBubble products={products} config={config} />}
+      {!adminOpen && viewMode === 'storefront' && (
+        <AdvisorChatBubble products={products} config={config} />
+      )}
 
       <AdminModal
         open={adminOpen}
         onClose={() => setAdminOpen(false)}
         config={config}
         products={products}
+        orders={orders}
         cloudUser={cloudUser}
         cloudBusy={cloudBusy}
         cloudFeedback={cloudFeedback}
@@ -489,6 +702,8 @@ export default function App() {
         onSaveStoreConfig={handleSaveStoreConfig}
         onUpsertProduct={handleUpsertProduct}
         onDeleteProduct={handleDeleteProduct}
+        onUpdateOrderStatus={handleUpdateOrderStatus}
+        onRefreshOrders={handleRefreshOrders}
         onApplySnapshot={handleApplySnapshot}
       />
     </div>

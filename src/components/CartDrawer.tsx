@@ -1,207 +1,273 @@
-import React from 'react';
-import { MessageCircle, Minus, Plus, Trash2, X } from 'lucide-react';
-import type { BabySize } from '../types';
+import React, { useState } from 'react';
+import { Gift, MessageCircle, Minus, Plus, Tag, Trash2, X } from 'lucide-react';
+import type { BabySize, PromoCoupon } from '../types';
 import {
-  buildWhatsAppOrderMessage,
-  buildWhatsAppUrl,
   formatCurrency,
+  inferColorName,
+  validateCouponCode,
   type CartSummary,
 } from '../utils/commerce';
 
 interface CartDrawerProps {
   open: boolean;
   onClose: () => void;
-  storeName: string;
-  whatsappNumber: string;
   summary: CartSummary;
   giftNote: string;
   onGiftNoteChange: (note: string) => void;
+  coupons: PromoCoupon[];
+  appliedCouponCode: string;
+  onApplyCouponCode: (code: string) => void;
   onUpdateQuantity: (productId: string, size: BabySize, delta: number) => void;
   onRemoveItem: (productId: string, size: BabySize) => void;
+  onProceedToCheckout: () => void;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   open,
   onClose,
-  storeName,
-  whatsappNumber,
   summary,
   giftNote,
   onGiftNoteChange,
+  coupons,
+  appliedCouponCode,
+  onApplyCouponCode,
   onUpdateQuantity,
   onRemoveItem,
+  onProceedToCheckout,
 }) => {
+  const [couponInput, setCouponInput] = useState(appliedCouponCode);
+  const [couponFeedback, setCouponFeedback] = useState('');
+
   if (!open) return null;
 
-  const orderMessage = buildWhatsAppOrderMessage({
-    storeName,
-    summary,
-    giftNote,
-  });
-  const whatsappUrl = buildWhatsAppUrl(whatsappNumber, orderMessage);
+  const handleApplyCoupon = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = couponInput.trim().toUpperCase();
+    if (!trimmed) {
+      onApplyCouponCode('');
+      setCouponFeedback('');
+      return;
+    }
+    const found = validateCouponCode(trimmed, coupons);
+    if (found) {
+      onApplyCouponCode(found.code);
+      setCouponFeedback(`Cupón ${found.code} aplicado (-${found.discountPercent}%).`);
+    } else {
+      setCouponFeedback('Este cupón no está activo o es incorrecto.');
+    }
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#3B2D26]/40"
+      className="fixed inset-0 z-50 flex justify-end bg-[#3B2D26]/45 backdrop-blur-xs no-print"
       role="dialog"
       aria-modal="true"
-      aria-label="Tu carrito de compras"
+      aria-label="Bolsa de compras"
+      data-testid="cart-drawer"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="flex-1" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative z-10 flex h-full w-full max-w-md flex-col bg-[#FBF8F3] border-l border-[#3B2D26]/15 shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#3B2D26]/10 bg-white">
+      <div className="w-full max-w-md bg-[#FBF8F3] h-full shadow-2xl border-l border-[#3B2D26]/12 flex flex-col">
+        {/* Drawer Header */}
+        <div className="flex items-center justify-between px-6 py-5 border-b border-[#3B2D26]/10">
           <div>
             <h2 className="font-editorial text-2xl font-medium text-[#3B2D26]">
-              Tu Carrito ({summary.itemCount})
+              Tu Bolsa de Compras
             </h2>
             <p className="text-xs text-[#766257]">
-              Envío coordinado por WhatsApp
+              {summary.itemCount} prenda{summary.itemCount === 1 ? '' : 's'} seleccionada
+              {summary.itemCount === 1 ? '' : 's'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar carrito"
-            className="p-2 rounded-lg text-[#5D4C42] hover:bg-[#F5EFE6] cursor-pointer"
+            aria-label="Cerrar bolsa"
+            className="p-2 rounded-lg text-[#5D4C42] hover:bg-white cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+        {/* Cart Items */}
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {summary.lineItems.length === 0 ? (
-            <div className="py-16 text-center">
-              <p className="font-editorial text-2xl text-[#3B2D26] mb-2">
-                Tu carrito está vacío
+            <div className="text-center py-16 space-y-3">
+              <p className="font-editorial text-2xl text-[#3B2D26]">
+                Tu bolsa está vacía
               </p>
-              <p className="text-sm text-[#766257]">
-                Descubre nuestras prendas suaves pensadas para tu bebé.
+              <p className="text-xs text-[#766257]">
+                Explora nuestra colección orgánica y elige tus prendas favoritas.
               </p>
             </div>
           ) : (
             <>
-              <ul className="divide-y divide-[#3B2D26]/10">
-                {summary.lineItems.map((line) => (
-                  <li
-                    key={`${line.product.id}-${line.size}`}
-                    className="py-4 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-editorial text-lg text-[#3B2D26] truncate">
-                        {line.product.name}
-                      </p>
-                      <p className="text-xs text-[#766257]">
-                        Talla {line.size} · {formatCurrency(line.product.price)}
-                      </p>
-                      <div className="mt-2 inline-flex items-center rounded-md border border-[#3B2D26]/15 bg-white">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateQuantity(line.product.id, line.size, -1)
-                          }
-                          aria-label={`Restar uno de ${line.product.name}`}
-                          className="p-1.5 text-[#3B2D26] cursor-pointer"
-                        >
-                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                        <span className="px-2.5 text-xs font-mono-tabular">
-                          {line.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateQuantity(line.product.id, line.size, 1)
-                          }
-                          aria-label={`Sumar uno de ${line.product.name}`}
-                          className="p-1.5 text-[#3B2D26] cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
+              {summary.lineItems.map((item) => (
+                <div
+                  key={`${item.product.id}-${item.size}`}
+                  className="flex gap-3.5 rounded-xl bg-white border border-[#3B2D26]/10 p-3.5"
+                >
+                  <div className="w-16 h-20 rounded-lg bg-[#F5EFE6] overflow-hidden shrink-0">
+                    {item.product.imageUrl && (
+                      <img
+                        src={item.product.imageUrl}
+                        alt={item.product.name}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </div>
 
-                    <div className="flex flex-col items-end gap-2">
-                      <span className="font-mono-tabular text-sm font-medium text-[#3B2D26]">
-                        {formatCurrency(line.lineTotal)}
-                      </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-medium text-xs sm:text-sm text-[#3B2D26] line-clamp-1">
+                          {item.product.name}
+                        </p>
+                        <p className="text-xs text-[#766257] mt-0.5">
+                          Talla: {item.size} ·{' '}
+                          {inferColorName(item.product.garmentColor, item.product.colorName)}
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onRemoveItem(line.product.id, line.size)}
-                        aria-label={`Eliminar ${line.product.name}`}
-                        className="p-1 text-[#766257] hover:text-[#9E3F35] cursor-pointer"
+                        onClick={() => onRemoveItem(item.product.id, item.size)}
+                        aria-label={`Eliminar ${item.product.name}`}
+                        className="text-[#8C7A70] hover:text-[#9E3F35] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
-                  </li>
-                ))}
-              </ul>
 
-              <div className="pt-2">
+                    <div className="mt-3 flex items-center justify-between">
+                      <div className="inline-flex items-center rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3]">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQuantity(item.product.id, item.size, -1)}
+                          aria-label="Restar unidad"
+                          className="p-1.5 text-[#3B2D26] hover:bg-white rounded-l-lg cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="px-2.5 font-mono-tabular text-xs font-medium text-[#3B2D26]">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQuantity(item.product.id, item.size, 1)}
+                          aria-label="Sumar unidad"
+                          className="p-1.5 text-[#3B2D26] hover:bg-white rounded-r-lg cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <span className="font-mono-tabular text-sm font-medium text-[#3B2D26]">
+                        {formatCurrency(item.lineTotal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {/* Promo Coupon Form */}
+              <form
+                onSubmit={handleApplyCoupon}
+                className="rounded-xl bg-white border border-[#3B2D26]/10 p-3.5 space-y-2"
+              >
                 <label
-                  htmlFor="drawer-gift-note"
-                  className="block text-xs font-medium text-[#5D4C42] mb-1.5"
+                  htmlFor="cart-coupon-input"
+                  className="flex items-center gap-1.5 text-xs font-medium text-[#5D4C42]"
                 >
-                  Nota de regalo / dedicatoria (opcional)
+                  <Tag className="w-3.5 h-3.5 text-[#A67C46]" aria-hidden="true" />
+                  <span>Código promocional</span>
                 </label>
-                <textarea
-                  id="drawer-gift-note"
-                  rows={2}
+                <div className="flex items-center gap-2">
+                  <input
+                    id="cart-coupon-input"
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="Ej: MAMA10"
+                    data-testid="cart-coupon-input"
+                    className="flex-1 rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-1.5 text-xs text-[#3B2D26] uppercase"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="cart-coupon-apply"
+                    className="rounded-lg bg-[#3B2D26] px-3 py-1.5 text-xs font-medium text-[#FBF8F3] hover:bg-[#4F3D34] cursor-pointer"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+                {couponFeedback && (
+                  <p className="text-[11px] font-medium text-[#5E755F]">
+                    {couponFeedback}
+                  </p>
+                )}
+              </form>
+
+              {/* Gift Note */}
+              <div className="rounded-xl bg-white border border-[#3B2D26]/10 p-3.5 space-y-2">
+                <label
+                  htmlFor="cart-gift-note"
+                  className="flex items-center gap-1.5 text-xs font-medium text-[#5D4C42]"
+                >
+                  <Gift className="w-3.5 h-3.5 text-[#A67C46]" aria-hidden="true" />
+                  <span>Nota de regalo / dedicatoria (opcional)</span>
+                </label>
+                <input
+                  id="cart-gift-note"
+                  type="text"
                   value={giftNote}
                   onChange={(e) => onGiftNoteChange(e.target.value)}
-                  placeholder="Escribe un mensaje tierno para la tarjeta…"
-                  className="w-full rounded-xl border border-[#3B2D26]/15 bg-white px-3.5 py-2 text-sm text-[#3B2D26] focus:outline-none focus:border-[#B88B4E]"
+                  placeholder="Ej: Para la llegada de Sofía…"
+                  className="w-full rounded-lg border border-[#3B2D26]/15 bg-[#FBF8F3] px-3 py-2 text-xs text-[#3B2D26]"
                 />
               </div>
             </>
           )}
         </div>
 
-        <div className="border-t border-[#3B2D26]/10 bg-white px-6 py-5 space-y-3">
-          <div className="flex justify-between text-xs text-[#766257]">
-            <span>Subtotal</span>
-            <span className="font-mono-tabular">
-              {formatCurrency(summary.subtotal)}
-            </span>
-          </div>
-          {summary.discountPercent > 0 && (
-            <div className="flex justify-between text-xs text-[#5E755F]">
-              <span>Descuento ({summary.discountPercent}%)</span>
-              <span className="font-mono-tabular">
-                -{formatCurrency(summary.discountAmount)}
-              </span>
+        {/* Footer Totals + Checkout Route */}
+        {summary.lineItems.length > 0 && (
+          <div className="border-t border-[#3B2D26]/10 bg-white px-6 py-5 space-y-4">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-[#5D4C42]">
+                <span>Subtotal</span>
+                <span className="font-mono-tabular">
+                  {formatCurrency(summary.subtotal)}
+                </span>
+              </div>
+              {summary.discountAmount > 0 && (
+                <div className="flex justify-between text-[#5E755F]">
+                  <span>
+                    Descuento ({summary.discountPercent}%
+                    {appliedCouponCode ? ` · ${appliedCouponCode}` : ''})
+                  </span>
+                  <span className="font-mono-tabular">
+                    -{formatCurrency(summary.discountAmount)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between font-medium text-base text-[#3B2D26] pt-1.5 border-t border-[#3B2D26]/10">
+                <span>Total estimado</span>
+                <span className="font-mono-tabular" data-testid="cart-total">
+                  {formatCurrency(summary.total)}
+                </span>
+              </div>
             </div>
-          )}
-          <div className="flex justify-between items-baseline pt-1">
-            <span className="font-editorial text-xl text-[#3B2D26]">Total</span>
-            <span className="font-mono-tabular text-lg font-semibold text-[#3B2D26]">
-              {formatCurrency(summary.total)}
-            </span>
-          </div>
 
-          {summary.lineItems.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Finalizar compra por WhatsApp"
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3B2D26] px-5 py-3 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] transition-colors"
-              >
-                <MessageCircle className="w-4 h-4 text-[#E6C79C]" aria-hidden="true" />
-                <span>Finalizar compra</span>
-              </a>
-              <a
-                href="#pedido"
-                onClick={onClose}
-                className="w-full inline-flex items-center justify-center rounded-xl border border-[#3B2D26]/15 px-4 py-2.5 text-xs font-medium text-[#3B2D26] hover:bg-[#F5EFE6] transition-colors"
-              >
-                Ver resumen editorial del pedido
-              </a>
-            </div>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={onProceedToCheckout}
+              data-testid="cart-checkout-btn"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#3B2D26] px-6 py-3.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] transition-colors shadow-sm min-h-[48px] cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4 text-[#E6C79C]" aria-hidden="true" />
+              <span>Finalizar compra</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

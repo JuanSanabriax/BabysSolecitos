@@ -43,22 +43,33 @@ async function startServer() {
         history = [],
         storeName = 'Babysolecito',
         welcomeDiscountPercent = 0,
+        shippingCost = 3.5,
+        shippingPolicy = '',
+        coupons = [],
         catalogSummary = [],
       } = req.body ?? {};
 
       const catalogLines = Array.isArray(catalogSummary)
         ? catalogSummary
-            .slice(0, 10)
+            .slice(0, 20)
             .map(
               (p: {
                 name?: string;
                 price?: number;
+                compareAtPrice?: number;
                 sizes?: string[];
                 fabric?: string;
+                gender?: string;
               }) =>
-                `- ${p.name}: $${p.price} (Tallas: ${(p.sizes ?? []).join(', ')}, Tela: ${p.fabric ?? '100% Algodón Suave'})`
+                `- ${p.name} (${p.gender ?? 'unisex'}): $${p.price}${p.compareAtPrice ? ` (antes $${p.compareAtPrice})` : ''} | Tallas: ${(p.sizes ?? []).join(', ')} | Tela: ${p.fabric ?? 'Algodón orgánico'}`
             )
             .join('\n')
+        : '';
+
+      const activeCoupons = Array.isArray(coupons)
+        ? coupons
+            .map((c: { code?: string; discountPercent?: number }) => `${c.code} (${c.discountPercent}% OFF)`)
+            .join(', ')
         : '';
 
       const conversationHistory = Array.isArray(history)
@@ -70,15 +81,17 @@ async function startServer() {
             .join('\n')
         : '';
 
-      const systemInstruction = `Eres la Asesora de ${storeName}, una boutique editorial de lujo minimalista de ropa suave y orgánica para recién nacidos y bebés (0-24M).
-Responde siempre en español cálido, cercano, tierno y breve (máximo 3-4 frases).
-Guía de tallas Babysolecito:
-- 0-3M: recién nacido hasta ~5.5 kg
-- 3-6M: 3 a 6 meses (~5.5 a 7.5 kg)
-- 6-12M: 6 a 12 meses (~7.5 a 9.8 kg)
-- 12-18M: 12 a 18 meses (~9.8 a 11.8 kg)
-- 18-24M: 18 a 24 meses (~11.8+ kg)
-Beneficio activo: ${Number(welcomeDiscountPercent) > 0 ? `${welcomeDiscountPercent}% de descuento automático en el carrito y ` : ''}pedido directo por WhatsApp con nota opcional.
+      const systemInstruction = `Eres la Asesora de ${storeName}, una boutique editorial minimalista de ropa orgánica para bebés (0-24M).
+Responde siempre en español cálido, claro y breve (máximo 3-4 frases).
+Guía oficial de tallas:
+- 0-3M: hasta ~5.5 kg (56-62 cm)
+- 3-6M: 5.5 a 7.5 kg (62-68 cm)
+- 6-9M: 7.5 a 9 kg (68-74 cm)
+- 9-12M: 9 a 10.5 kg (74-80 cm)
+- 12-18M: 10.5 a 12 kg (80-86 cm)
+- 18-24M: 12 a 14 kg (86-92 cm)
+Envíos y pagos: Envío asegurado $${shippingCost}. ${shippingPolicy}. Pagos por transferencia, tarjeta o contraentrega con factura imprimible en PDF y WhatsApp.
+${Number(welcomeDiscountPercent) > 0 ? `Descuento de bienvenida: ${welcomeDiscountPercent}%. ` : ''}${activeCoupons ? `Cupones activos: ${activeCoupons}.` : ''}
 Catálogo actual:
 ${catalogLines}`;
 
@@ -113,12 +126,12 @@ ${catalogLines}`;
       const {
         name = 'Prenda de bebé',
         collectionId = 'rayito-de-sol',
-        fabricDetail = '100% Algodón Suave',
+        fabricDetail = '100% Algodón Orgánico',
       } = req.body ?? {};
 
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash',
-        contents: `Redacta una descripción boutique tierna, emotiva y sofisticada en español (máximo 2 frases, sin emojis) para una prenda de bebé llamada "${name}" de la colección "${collectionId}" hecha en "${fabricDetail}". Enfócate en la calidez sobre la piel del recién nacido y los recuerdos de sus primeros meses.`,
+        contents: `Redacta una descripción boutique tierna y editorial en español (máximo 2 frases, sin emojis) para una prenda de bebé llamada "${name}" de la colección "${collectionId}" hecha en "${fabricDetail}". Enfócate en la suavidad sobre la piel del recién nacido.`,
       });
 
       const text = response.text?.trim();
@@ -128,6 +141,42 @@ ${catalogLines}`;
       }
 
       res.json({ text, fallback: false });
+    } catch {
+      res.json({ fallback: true });
+    }
+  });
+
+  app.post('/api/ai/optimize', async (req, res) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.json({ fallback: true });
+      return;
+    }
+
+    try {
+      const {
+        name = 'Prenda de bebé',
+        collectionId = 'rayito-de-sol',
+        fabricDetail = '100% Algodón Orgánico',
+        currentPrice = 10,
+      } = req.body ?? {};
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `Como asesora comercial de una tienda de ropa orgánica para bebés, escribe SOLO una descripción boutique de máximo 2 frases en español (sin emojis, sin markdown) para "${name}" (${collectionId}, tela "${fabricDetail}", precio $${currentPrice}).`,
+      });
+
+      const text = response.text?.trim();
+      if (!text) {
+        res.json({ fallback: true });
+        return;
+      }
+
+      res.json({
+        fallback: false,
+        description: text,
+        fabricDetail,
+      });
     } catch {
       res.json({ fallback: true });
     }

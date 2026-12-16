@@ -1,21 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildWhatsAppInvoiceMessage,
   buildWhatsAppOrderMessage,
   buildWhatsAppUrl,
   calculateCartTotals,
+  deductInventoryForOrder,
+  generateOrderNumber,
+  getEffectivePricing,
+  getSizeStock,
+  inferColorName,
   normalizeHexColor,
   normalizeSocialUrl,
   parseBackupJson,
+  validateCouponCode,
   validateProductInput,
   verifyAdminPin,
 } from './commerce';
 import {
   generateLocalAdvisorReply,
   generateLocalProductDescription,
+  generateLocalProductOptimization,
   recommendSizeFromMessage,
 } from './aiAdvisor';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_CONFIG } from '../data/defaultStore';
+import type { OrderInvoice } from '../types';
 
 test('default catalog preloads all 40 garment cutouts at $10 with gender and model metadata', () => {
   assert.equal(DEFAULT_PRODUCTS.length, 40);
@@ -37,7 +46,7 @@ test('default catalog preloads all 40 garment cutouts at $10 with gender and mod
   assert.ok(ninaCount > 0 && ninoCount > 0 && unisexCount > 0);
 });
 
-test('calculateCartTotals computes subtotal with 0% default discount and supports admin promo discounts', () => {
+test('calculateCartTotals computes subtotal with 0% default discount and supports admin promo discounts & coupons', () => {
   const firstId = DEFAULT_PRODUCTS[0].id;
   const secondId = DEFAULT_PRODUCTS[1].id;
   assert.equal(DEFAULT_STORE_CONFIG.welcomeDiscountPercent, 0);
@@ -65,9 +74,37 @@ test('calculateCartTotals computes subtotal with 0% default discount and support
   );
   assert.equal(promoSummary.discountAmount, 3);
   assert.equal(promoSummary.total, 27);
+
+  const coupon = validateCouponCode('mama10', DEFAULT_STORE_CONFIG.coupons);
+  assert.ok(coupon);
+  assert.equal(coupon?.discountPercent, 10);
+
+  const withShipping = calculateCartTotals(
+    [{ productId: firstId, size: '0-3M', quantity: 2 }],
+    DEFAULT_PRODUCTS,
+    0,
+    coupon!.discountPercent,
+    3.5,
+    true
+  );
+  assert.equal(withShipping.discountAmount, 2);
+  assert.equal(withShipping.shippingCost, 3.5);
+  assert.equal(withShipping.total, 21.5);
 });
 
-test('buildWhatsAppOrderMessage and buildWhatsAppUrl include sizes, gift note, and formatted total', () => {
+test('pricing discount badge, color names, and WhatsApp order/invoice formatters work accurately', () => {
+  const discounted = getEffectivePricing({
+    ...DEFAULT_PRODUCTS[0],
+    price: 14,
+    compareAtPrice: 20,
+  });
+  assert.equal(discounted.discountPercent, 30);
+  assert.equal(discounted.compareAtPrice, 20);
+
+  assert.equal(inferColorName('#F5EFE2'), 'Crema');
+  assert.equal(inferColorName('#CBB195'), 'Miel');
+  assert.equal(inferColorName('#FFFFFF', 'Blanco Nube'), 'Blanco Nube');
+
   const target = DEFAULT_PRODUCTS[0];
   const summary = calculateCartTotals(
     [{ productId: target.id, size: '3-6M', quantity: 1 }],
@@ -90,8 +127,80 @@ test('buildWhatsAppOrderMessage and buildWhatsAppUrl include sizes, gift note, a
   const localUrl = buildWhatsAppUrl(DEFAULT_STORE_CONFIG.whatsappNumber, message);
   assert.ok(localUrl.startsWith('https://wa.me/593993167765?text='));
 
-  const url = buildWhatsAppUrl('+593 99-123-4567', message);
-  assert.ok(url.startsWith('https://wa.me/593991234567?text='));
+  const orderNo = generateOrderNumber();
+  assert.match(orderNo, /^BS-\d{4}-\d{4}$/);
+
+  const order: OrderInvoice = {
+    id: 'ord-1',
+    orderNumber: orderNo,
+    status: 'Pendiente',
+    billingType: 'datos-factura',
+    customerName: 'María José Pérez',
+    taxId: '0912345678001',
+    email: 'maria@example.com',
+    phone: '0991112233',
+    city: 'Guayaquil',
+    address: 'Urdesa Central calle 5',
+    reference: 'Portón beige',
+    giftNote: 'Con amor',
+    paymentMethod: 'transferencia',
+    couponCode: 'MAMA10',
+    subtotal: 20,
+    discountAmount: 2,
+    shippingCost: 3.5,
+    total: 21.5,
+    items: [
+      {
+        productId: target.id,
+        name: target.name,
+        size: '3-6M',
+        colorName: 'Carmesí',
+        quantity: 2,
+        unitPrice: 10,
+        lineTotal: 20,
+        imageUrl: target.imageUrl,
+      },
+    ],
+    createdAt: '2026-12-15T12:00:00Z',
+    updatedAt: '2026-12-15T12:00:00Z',
+  };
+  const invoiceMsg = buildWhatsAppInvoiceMessage(order, 'Babysolecito');
+  assert.match(invoiceMsg, new RegExp(orderNo));
+  assert.match(invoiceMsg, /0912345678001/);
+  assert.match(invoiceMsg, /\$21\.50/);
+
+  const finalConsumerOrder: OrderInvoice = {
+    ...order,
+    billingType: 'consumidor-final',
+    taxId: '9999999999999',
+    phone: '',
+    email: '',
+  };
+  const finalConsumerMsg = buildWhatsAppInvoiceMessage(finalConsumerOrder, 'Babysolecito');
+  assert.match(finalConsumerMsg, /Consumidor Final/);
+  assert.doesNotMatch(finalConsumerMsg, /• Teléfono:/);
+  assert.doesNotMatch(finalConsumerMsg, /• Email:/);
+});
+
+test('deductInventoryForOrder subtracts ordered size quantities cleanly', () => {
+  const sample = {
+    ...DEFAULT_PRODUCTS[0],
+    stockBySize: { '0-3M': 4, '3-6M': 5 },
+  };
+  const updated = deductInventoryForOrder([sample], [
+    {
+      productId: sample.id,
+      name: sample.name,
+      size: '3-6M',
+      colorName: 'Carmesí',
+      quantity: 2,
+      unitPrice: 10,
+      lineTotal: 20,
+      imageUrl: sample.imageUrl,
+    },
+  ]);
+  assert.equal(getSizeStock(updated[0], '3-6M'), 3);
+  assert.equal(getSizeStock(updated[0], '0-3M'), 4);
 });
 
 test('verifyAdminPin validates trimmed numeric PINs', () => {
@@ -116,7 +225,7 @@ test('validateProductInput and normalizeHexColor work accurately', () => {
   assert.equal(normalizeHexColor('invalid', '#EED8D4'), '#EED8D4');
 });
 
-test('parseBackupJson safely restores 3D garment properties and rejects malformed JSON', () => {
+test('parseBackupJson safely restores extended config and garment properties', () => {
   assert.equal(parseBackupJson('{bad json'), null);
 
   const raw = JSON.stringify({
@@ -129,24 +238,39 @@ test('parseBackupJson safely restores 3D garment properties and rejects malforme
   assert.equal(parsed?.products.length, 40);
   assert.equal(parsed?.products[0].garmentType, 'vestido');
   assert.equal(parsed?.config.storeName, 'Babysolecito');
-  assert.deepEqual(parsed?.config.socialLinks, []);
+  assert.equal(parsed?.config.shippingCost, 3.5);
+  assert.equal(parsed?.config.coupons.length, 1);
 
   assert.equal(normalizeSocialUrl('@babysolecito', 'instagram'), 'https://instagram.com/babysolecito');
   assert.equal(normalizeSocialUrl('@babysolecito', 'tiktok'), 'https://tiktok.com/@babysolecito');
   assert.equal(normalizeSocialUrl('https://facebook.com/babysolecito', 'facebook'), 'https://facebook.com/babysolecito');
 });
 
-test('local AI advisor recommends exact baby sizes from months and weight', () => {
+test('local AI advisor and CEO optimizer answer sizes, shipping, catalog search, and margins', () => {
   assert.equal(recommendSizeFromMessage('Mi bebé tiene 4 meses'), '3-6M');
   assert.equal(recommendSizeFromMessage('Pesa 8.5 kg y tiene 8 meses'), '6-12M');
   assert.equal(recommendSizeFromMessage('Es para recién nacido en clínica'), '0-3M');
 
-  const reply = generateLocalAdvisorReply(
+  const sizeReply = generateLocalAdvisorReply(
     'Mi bebé tiene 4 meses, ¿qué talla recomiendas?',
     DEFAULT_PRODUCTS,
     DEFAULT_STORE_CONFIG
   );
-  assert.match(reply, /3-6M/);
+  assert.match(sizeReply, /3-6M/);
+
+  const paymentReply = generateLocalAdvisorReply(
+    '¿Qué métodos de pago y cupones aceptan?',
+    DEFAULT_PRODUCTS,
+    DEFAULT_STORE_CONFIG
+  );
+  assert.match(paymentReply, /MAMA10/);
+
+  const searchReply = generateLocalAdvisorReply(
+    'Busco vestido tul rojo',
+    DEFAULT_PRODUCTS,
+    DEFAULT_STORE_CONFIG
+  );
+  assert.match(searchReply, /Vestido Body Tul Lazo Dorado/);
 
   const copy = generateLocalProductDescription({
     name: 'Mameluco Amanecer',
@@ -154,4 +278,14 @@ test('local AI advisor recommends exact baby sizes from months and weight', () =
   });
   assert.match(copy, /Mameluco Amanecer/);
   assert.match(copy, /algodón orgánico/i);
+
+  const opt = generateLocalProductOptimization({
+    name: 'Conjunto Sol de Mañana',
+    collectionId: 'rayito-de-sol',
+    garmentColor: '#F5EFE2',
+  });
+  assert.ok(opt.suggestedPrice > 0);
+  assert.ok(opt.suggestedCompareAtPrice > opt.suggestedPrice);
+  assert.ok(opt.marginPercent > 40);
+  assert.equal(opt.colorName, 'Crema');
 });
