@@ -550,7 +550,7 @@ export const CheckoutInvoiceView: React.FC<CheckoutInvoiceViewProps> = ({
                   required={billingType === 'datos-factura'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="mama@correo.com"
+                  placeholder="nombre@ejemplo.com"
                   className="w-full rounded-xl border border-[#3B2D26]/15 bg-[#FBF8F3] px-3.5 py-2.5 text-sm text-[#3B2D26]"
                 />
               </div>
