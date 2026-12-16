@@ -15,6 +15,8 @@ import type {
 import {
   calculateCartTotals,
   deductInventoryForOrder,
+  sortProductsByPriority,
+  upgradeLegacyDefaultOrder,
   validateCouponCode,
 } from './utils/commerce';
 import {
@@ -26,10 +28,13 @@ import {
   publishFullCatalogToCloud,
   publishStoreConfigToCloud,
   saveProductToCloud,
+  subscribeAdminOrders,
   subscribePublicStore,
+  syncProductsBatchToCloud,
   updateOrderInCloud,
   updateOrderStatusInCloud,
 } from './utils/firebaseStore';
+import { detectTrafficSource } from './utils/dashboardMetrics';
 import { HeaderBar } from './components/HeaderBar';
 import { HeroSection } from './components/HeroSection';
 import { CatalogSection } from './components/CatalogSection';
@@ -38,15 +43,18 @@ import { CheckoutInvoiceView } from './components/CheckoutInvoiceView';
 import { CartDrawer } from './components/CartDrawer';
 import { AdvisorChatBubble } from './components/AdvisorChatBubble';
 import { Footer } from './components/Footer';
-import { AdminModal } from './components/AdminModal';
+import { CeoDashboard } from './components/CeoDashboard';
 
 const STORAGE_KEYS = {
   config: 'babysolecito_store_config_v6',
   products: 'babysolecito_products_v6',
+  brandSortMigration: 'babysolecito_brand_sort_v2',
   cart: 'babysolecito_cart_v3',
   giftNote: 'babysolecito_gift_note_v1',
   favorites: 'babysolecito_favorites_v1',
   orders: 'babysolecito_orders_v1',
+  visits: 'babysolecito_visits_v1',
+  trafficSession: 'babysolecito_traffic_source_v1',
 };
 
 type ViewMode = 'storefront' | 'product' | 'checkout';
@@ -58,6 +66,20 @@ function readStorage<T>(key: string, fallback: T): T {
     return JSON.parse(raw) as T;
   } catch {
     return fallback;
+  }
+}
+
+function readInitialProducts(): Product[] {
+  const saved = readStorage<Product[]>(STORAGE_KEYS.products, DEFAULT_PRODUCTS);
+  try {
+    if (window.localStorage.getItem(STORAGE_KEYS.brandSortMigration) === 'done') {
+      return upgradeLegacyDefaultOrder(saved, DEFAULT_PRODUCTS).products;
+    }
+    const { products: migrated } = upgradeLegacyDefaultOrder(saved, DEFAULT_PRODUCTS);
+    window.localStorage.setItem(STORAGE_KEYS.brandSortMigration, 'done');
+    return migrated;
+  } catch {
+    return saved;
   }
 }
 
@@ -82,7 +104,7 @@ export default function App() {
   });
 
   const [products, setProducts] = useState<Product[]>(() =>
-    readStorage(STORAGE_KEYS.products, DEFAULT_PRODUCTS)
+    readInitialProducts()
   );
   const [cartItems, setCartItems] = useState<CartItem[]>(() =>
     readStorage(STORAGE_KEYS.cart, [])
@@ -113,11 +135,57 @@ export default function App() {
   const [appliedCouponCode, setAppliedCouponCode] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [sessionVisits, setSessionVisits] = useState<number>(() =>
+    readStorage(STORAGE_KEYS.visits, 1)
+  );
+  const [trafficSource, setTrafficSource] = useState(() =>
+    detectTrafficSource(
+      typeof window !== 'undefined' ? window.location.search : '',
+      typeof document !== 'undefined' ? document.referrer : ''
+    )
+  );
+
+  const publicProducts = useMemo(
+    () => sortProductsByPriority(products.filter((p) => p.active !== false)),
+    [products]
+  );
 
   const selectedProduct = useMemo(
-    () => products.find((p) => p.id === selectedProductId) ?? null,
-    [products, selectedProductId]
+    () => publicProducts.find((p) => p.id === selectedProductId) ?? null,
+    [publicProducts, selectedProductId]
   );
+
+  useEffect(() => {
+    try {
+      const existingSource = window.sessionStorage.getItem(
+        STORAGE_KEYS.trafficSession
+      );
+      if (
+        existingSource === 'TikTok' ||
+        existingSource === 'Instagram' ||
+        existingSource === 'WhatsApp' ||
+        existingSource === 'Directo'
+      ) {
+        setTrafficSource(existingSource);
+      } else {
+        const detected = detectTrafficSource(
+          window.location.search,
+          document.referrer
+        );
+        window.sessionStorage.setItem(STORAGE_KEYS.trafficSession, detected);
+        setTrafficSource(detected);
+
+        const nextVisits = readStorage<number>(STORAGE_KEYS.visits, 0) + 1;
+        window.localStorage.setItem(
+          STORAGE_KEYS.visits,
+          JSON.stringify(nextVisits)
+        );
+        setSessionVisits(nextVisits);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
 
   // Persist local caches
   useEffect(() => {
@@ -179,34 +247,45 @@ export default function App() {
         }));
       },
       onProducts: (cloudProducts) => {
-        setProducts(cloudProducts);
+        const { products: upgradedProducts, upgraded } = upgradeLegacyDefaultOrder(
+          cloudProducts,
+          DEFAULT_PRODUCTS
+        );
+        setProducts(upgradedProducts);
+        if (upgraded && auth.currentUser?.email === 'juan.sanabria@uees.edu.ec') {
+          void syncProductsBatchToCloud(upgradedProducts).catch(() => {});
+        }
       },
     });
     return unsubscribe;
   }, []);
 
-  // Firebase Auth listener for store owner + load cloud orders when signed in
+  // Firebase Auth listener for store owner + real-time orders sync when signed in
   useEffect(() => {
+    let unsubOrders: (() => void) | null = null;
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCloudUser(user);
+      if (unsubOrders) {
+        unsubOrders();
+        unsubOrders = null;
+      }
       if (user?.email === 'juan.sanabria@uees.edu.ec') {
-        void fetchAdminOrders()
-          .then((cloudOrders) => {
-            setOrders((localOrders) => {
-              const merged = new Map<string, OrderInvoice>();
-              localOrders.forEach((o) => merged.set(o.id, o));
-              cloudOrders.forEach((o) => merged.set(o.id, o));
-              return Array.from(merged.values()).sort((a, b) =>
-                b.createdAt.localeCompare(a.createdAt)
-              );
-            });
-          })
-          .catch(() => {
-            // Keep local orders if cloud read fails
+        unsubOrders = subscribeAdminOrders((cloudOrders) => {
+          setOrders((localOrders) => {
+            const merged = new Map<string, OrderInvoice>();
+            localOrders.forEach((o) => merged.set(o.id, o));
+            cloudOrders.forEach((o) => merged.set(o.id, o));
+            return Array.from(merged.values()).sort((a, b) =>
+              b.createdAt.localeCompare(a.createdAt)
+            );
           });
+        });
       }
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (unsubOrders) unsubOrders();
+    };
   }, []);
 
   // Secret #admin / ?admin=1 listener + Ctrl/Cmd+Shift+A shortcut
@@ -372,12 +451,16 @@ export default function App() {
   };
 
   const handleSubmitOrder = async (order: OrderInvoice) => {
-    setOrders((prev) => [order, ...prev]);
+    const attributedOrder: OrderInvoice = {
+      ...order,
+      trafficSource: order.trafficSource ?? trafficSource,
+    };
+    setOrders((prev) => [attributedOrder, ...prev]);
     setCartItems([]);
     setAppliedCouponCode('');
     setGiftNote('');
     try {
-      await createOrderInCloud(order);
+      await createOrderInCloud(attributedOrder);
     } catch {
       // Order remains persisted locally & dispatched to WhatsApp if offline
     }
@@ -643,6 +726,20 @@ export default function App() {
     }
   };
 
+  const handleRestockProductsBatch = async (updatedProducts: Product[]) => {
+    setProducts(updatedProducts);
+    if (cloudUser) {
+      try {
+        await syncProductsBatchToCloud(updatedProducts);
+      } catch {
+        setCloudFeedback({
+          type: 'err',
+          text: 'Stock actualizado localmente, pero falló la sincronización en la nube.',
+        });
+      }
+    }
+  };
+
   const handleApplySnapshot = async (snapshot: StoreSnapshot) => {
     setConfig(snapshot.config);
     if (snapshot.products.length > 0) {
@@ -659,6 +756,34 @@ export default function App() {
       }
     }
   };
+
+  if (adminOpen) {
+    return (
+      <CeoDashboard
+        config={config}
+        products={products}
+        orders={orders}
+        sessionVisits={sessionVisits}
+        cloudUser={cloudUser}
+        cloudBusy={cloudBusy}
+        cloudFeedback={cloudFeedback}
+        onExitToStore={() => setAdminOpen(false)}
+        onConnectCloud={handleConnectCloud}
+        onDisconnectCloud={handleDisconnectCloud}
+        onPublishAllToCloud={handlePublishAllToCloud}
+        onSaveStoreConfig={handleSaveStoreConfig}
+        onUpsertProduct={handleUpsertProduct}
+        onDeleteProduct={handleDeleteProduct}
+        onRestockProductsBatch={handleRestockProductsBatch}
+        onReorderProducts={handleRestockProductsBatch}
+        onUpdateOrderStatus={handleUpdateOrderStatus}
+        onUpdateOrder={handleUpdateOrder}
+        onDeleteOrder={handleDeleteOrder}
+        onRefreshOrders={handleRefreshOrders}
+        onApplySnapshot={handleApplySnapshot}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF8F3] text-[#3B2D26]">
@@ -705,7 +830,7 @@ export default function App() {
             />
 
             <CatalogSection
-              products={products}
+              products={publicProducts}
               activeTab={activeTab}
               searchQuery={searchQuery}
               favoritesOnly={favoritesOnly}
@@ -782,31 +907,9 @@ export default function App() {
         }}
       />
 
-      {!adminOpen && viewMode === 'storefront' && (
-        <AdvisorChatBubble products={products} config={config} />
+      {viewMode === 'storefront' && (
+        <AdvisorChatBubble products={publicProducts} config={config} />
       )}
-
-      <AdminModal
-        open={adminOpen}
-        onClose={() => setAdminOpen(false)}
-        config={config}
-        products={products}
-        orders={orders}
-        cloudUser={cloudUser}
-        cloudBusy={cloudBusy}
-        cloudFeedback={cloudFeedback}
-        onConnectCloud={handleConnectCloud}
-        onDisconnectCloud={handleDisconnectCloud}
-        onPublishAllToCloud={handlePublishAllToCloud}
-        onSaveStoreConfig={handleSaveStoreConfig}
-        onUpsertProduct={handleUpsertProduct}
-        onDeleteProduct={handleDeleteProduct}
-        onUpdateOrderStatus={handleUpdateOrderStatus}
-        onUpdateOrder={handleUpdateOrder}
-        onDeleteOrder={handleDeleteOrder}
-        onRefreshOrders={handleRefreshOrders}
-        onApplySnapshot={handleApplySnapshot}
-      />
     </div>
   );
 }

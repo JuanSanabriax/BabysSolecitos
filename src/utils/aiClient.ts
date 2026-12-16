@@ -1,20 +1,24 @@
-import type { CollectionId, GarmentType3D, Product, StoreConfig } from '../types';
+import type {
+  CollectionId,
+  GarmentType3D,
+  OrderInvoice,
+  Product,
+  StoreConfig,
+} from '../types';
 import {
   generateLocalAdvisorReply,
+  generateLocalCeoCopilotReply,
   generateLocalProductDescription,
   generateLocalProductOptimization,
+  type CeoCopilotResponse,
   type ProductOptimizationSuggestion,
 } from './aiAdvisor';
+import { buildDraftProductFromPrompt } from './dashboardMetrics';
 
-// Safe runtime API key lookup compatible with both Vite static builds (Vercel) and Node
+// Safe runtime API key lookup compatible with Vite client builds without direct process.env access
 export function getSafeGeminiApiKey(): string {
   try {
-    const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-    const nodeEnv =
-      typeof process !== 'undefined'
-        ? (process as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined;
-    return viteEnv?.VITE_GEMINI_API_KEY || nodeEnv?.GEMINI_API_KEY || '';
+    return (import.meta as any).env?.VITE_GEMINI_API_KEY || '';
   } catch {
     return '';
   }
@@ -149,4 +153,55 @@ export async function requestProductOptimization(params: {
   }
 
   return localBaseline;
+}
+
+export async function requestCeoCopilotReply(params: {
+  prompt: string;
+  products: Product[];
+  orders: OrderInvoice[];
+  config: StoreConfig;
+}): Promise<CeoCopilotResponse> {
+  const fallbackImage =
+    params.products[0]?.imageUrl ||
+    '/assets/aistudio/WhatsApp_Image_2026-12-14_at_10.41.20_PM__2__2da0cf48.jpeg';
+  const localResult = generateLocalCeoCopilotReply({
+    prompt: params.prompt,
+    products: params.products,
+    orders: params.orders,
+    config: params.config,
+    draftProductBuilder: (p) => buildDraftProductFromPrompt(p, fallbackImage),
+  });
+
+  // Always preserve structured draft creation when CEO explicitly asks to create a product
+  if (localResult.draftProduct) {
+    return localResult;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 7000);
+    const res = await fetch('/api/ai/ceo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        prompt: params.prompt,
+        storeName: params.config.storeName,
+        productsCount: params.products.length,
+        ordersCount: params.orders.length,
+      }),
+    });
+    window.clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const data = (await res.json()) as { text?: string; fallback?: boolean };
+      if (data.text && !data.fallback) {
+        return { text: data.text.trim() };
+      }
+    }
+  } catch {
+    // Local fallback handles seamlessly
+  }
+
+  return localResult;
 }

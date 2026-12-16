@@ -105,6 +105,7 @@ service cloud.firestore {
         'bankDetails',
         'shippingPolicy',
         'coupons',
+        'monthlyGoal',
         'updatedAt'
       ]) &&
       data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80 &&
@@ -124,6 +125,7 @@ service cloud.firestore {
       data.bankDetails is string && data.bankDetails.size() <= 400 &&
       data.shippingPolicy is string && data.shippingPolicy.size() <= 400 &&
       isValidCouponList(data.coupons) &&
+      (!('monthlyGoal' in data) || (data.monthlyGoal is number && data.monthlyGoal >= 0 && data.monthlyGoal <= 1000000)) &&
       data.updatedAt == request.time;
     }
 
@@ -174,6 +176,9 @@ service cloud.firestore {
         'garmentColor',
         'colorName',
         'garmentPattern',
+        'active',
+        'soldOut',
+        'featured',
         'sortOrder',
         'updatedAt'
       ]) &&
@@ -197,6 +202,9 @@ service cloud.firestore {
       data.garmentColor.matches('^#[0-9a-fA-F]{6}$') &&
       data.colorName is string && data.colorName.size() >= 1 && data.colorName.size() <= 40 &&
       data.garmentPattern in ['liso', 'rayas', 'lunares', 'flores'] &&
+      (!('active' in data) || data.active is bool) &&
+      (!('soldOut' in data) || data.soldOut is bool) &&
+      (!('featured' in data) || data.featured is bool) &&
       data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
       data.updatedAt == request.time;
     }
@@ -256,6 +264,7 @@ service cloud.firestore {
         'giftNote',
         'paymentMethod',
         'transferReceiptUrl',
+        'trafficSource',
         'couponCode',
         'subtotal',
         'discountAmount',
@@ -289,6 +298,7 @@ service cloud.firestore {
         (data.paymentMethod == 'transferencia' && data.transferReceiptUrl.size() >= 10 && data.transferReceiptUrl.size() <= 350000) ||
         (data.paymentMethod != 'transferencia' && data.transferReceiptUrl.size() <= 350000)
       ) &&
+      (!('trafficSource' in data) || data.trafficSource in ['TikTok', 'Instagram', 'WhatsApp', 'Directo']) &&
       data.couponCode is string && data.couponCode.size() <= 24 &&
       data.subtotal is number && data.subtotal > 0 && data.subtotal <= 50000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000 &&
@@ -327,6 +337,7 @@ service cloud.firestore {
           'bankDetails',
           'shippingPolicy',
           'coupons',
+          'monthlyGoal',
           'updatedAt'
         ]);
       allow delete: if false;
@@ -365,6 +376,9 @@ service cloud.firestore {
           'garmentColor',
           'colorName',
           'garmentPattern',
+          'active',
+          'soldOut',
+          'featured',
           'sortOrder',
           'updatedAt'
         ]);
@@ -398,6 +412,7 @@ service cloud.firestore {
           'giftNote',
           'paymentMethod',
           'transferReceiptUrl',
+          'trafficSource',
           'couponCode',
           'subtotal',
           'discountAmount',

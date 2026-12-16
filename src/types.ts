@@ -97,6 +97,9 @@ export interface Product {
   garmentColor: string;
   colorName?: string;
   garmentPattern: GarmentPattern3D;
+  active?: boolean;
+  soldOut?: boolean;
+  featured?: boolean;
 }
 
 export interface CartItem {
@@ -168,6 +171,7 @@ export interface StoreConfig {
   coupons: PromoCoupon[];
   socialLinks: SocialLink[];
   adminPin: string;
+  monthlyGoal?: number;
 }
 
 export type OrderStatus =
@@ -179,6 +183,7 @@ export type OrderStatus =
 
 export type BillingType = 'consumidor-final' | 'datos-factura';
 export type PaymentMethod = 'transferencia' | 'tarjeta' | 'contraentrega';
+export type TrafficSource = 'TikTok' | 'Instagram' | 'WhatsApp' | 'Directo';
 
 export interface OrderLineItem {
   productId: string;
@@ -206,6 +211,7 @@ export interface OrderInvoice {
   giftNote: string;
   paymentMethod: PaymentMethod;
   transferReceiptUrl?: string;
+  trafficSource?: TrafficSource;
   couponCode: string;
   subtotal: number;
   discountAmount: number;

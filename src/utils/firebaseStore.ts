@@ -30,6 +30,7 @@ import type {
   SocialLink,
   SocialPlatform,
   StoreConfig,
+  TrafficSource,
 } from '../types';
 import { ALL_BABY_SIZES } from '../types';
 import { DEFAULT_STORE_CONFIG } from '../data/defaultStore';
@@ -69,6 +70,13 @@ const VALID_ORDER_STATUSES = new Set<OrderStatus>([
   'Enviado',
   'Entregado',
   'Cancelado',
+]);
+
+const VALID_TRAFFIC_SOURCES = new Set<TrafficSource>([
+  'TikTok',
+  'Instagram',
+  'WhatsApp',
+  'Directo',
 ]);
 
 function sanitizeSocialLinks(links: unknown): SocialLink[] {
@@ -181,6 +189,9 @@ function sanitizeProductPayload(product: Product, sortOrder: number) {
     garmentPattern: VALID_PATTERNS.has(product.garmentPattern)
       ? product.garmentPattern
       : 'liso',
+    active: product.active !== false,
+    soldOut: Boolean(product.soldOut),
+    featured: Boolean(product.featured),
     sortOrder: Math.min(Math.max(0, Math.round(sortOrder)), 10000),
     updatedAt: serverTimestamp(),
   };
@@ -232,6 +243,10 @@ function sanitizeStorePublicPayload(config: StoreConfig) {
       .slice(0, 400),
     coupons: sanitizeCoupons(config.coupons),
     socialLinks: sanitizeSocialLinks(config.socialLinks),
+    monthlyGoal: Math.min(
+      Math.max(0, Math.round((Number(config.monthlyGoal) || 2500) * 100) / 100),
+      1000000
+    ),
     updatedAt: serverTimestamp(),
   };
 }
@@ -302,6 +317,10 @@ export function subscribePublicStore(handlers: {
         ),
         coupons: sanitizeCoupons(data.coupons),
         socialLinks: sanitizeSocialLinks(data.socialLinks),
+        monthlyGoal:
+          typeof data.monthlyGoal === 'number' && data.monthlyGoal >= 0
+            ? data.monthlyGoal
+            : DEFAULT_STORE_CONFIG.monthlyGoal,
       });
     },
     (error) => {
@@ -358,6 +377,9 @@ export function subscribePublicStore(handlers: {
           garmentPattern: VALID_PATTERNS.has(data.garmentPattern)
             ? (data.garmentPattern as GarmentPattern3D)
             : 'liso',
+          active: typeof data.active === 'boolean' ? data.active : true,
+          soldOut: Boolean(data.soldOut),
+          featured: Boolean(data.featured),
         };
       });
       handlers.onProducts(items);
@@ -497,6 +519,10 @@ export async function createOrderInCloud(order: OrderInvoice): Promise<void> {
     giftNote: order.giftNote.trim().slice(0, 300),
     paymentMethod: order.paymentMethod,
     transferReceiptUrl: String(order.transferReceiptUrl ?? '').slice(0, 340000),
+    trafficSource:
+      order.trafficSource && VALID_TRAFFIC_SOURCES.has(order.trafficSource)
+        ? order.trafficSource
+        : ('Directo' as TrafficSource),
     couponCode: order.couponCode.trim().slice(0, 24),
     subtotal: Math.max(0, Math.round(order.subtotal * 100) / 100),
     discountAmount: Math.max(0, Math.round(order.discountAmount * 100) / 100),
@@ -559,6 +585,9 @@ export async function fetchAdminOrders(): Promise<OrderInvoice[]> {
             ? data.paymentMethod
             : 'transferencia',
         transferReceiptUrl: String(data.transferReceiptUrl ?? ''),
+        trafficSource: VALID_TRAFFIC_SOURCES.has(data.trafficSource)
+          ? (data.trafficSource as TrafficSource)
+          : 'Directo',
         couponCode: String(data.couponCode ?? ''),
         subtotal: Number(data.subtotal ?? 0),
         discountAmount: Number(data.discountAmount ?? 0),
@@ -571,6 +600,83 @@ export async function fetchAdminOrders(): Promise<OrderInvoice[]> {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'orders');
+  }
+}
+
+export function subscribeAdminOrders(
+  onOrders: (orders: OrderInvoice[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'orders'),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const mapped: OrderInvoice[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id ?? d.id),
+          orderNumber: String(data.orderNumber ?? d.id),
+          status: VALID_ORDER_STATUSES.has(data.status)
+            ? (data.status as OrderStatus)
+            : 'Pendiente',
+          billingType:
+            data.billingType === 'datos-factura'
+              ? 'datos-factura'
+              : 'consumidor-final',
+          customerName: String(data.customerName ?? ''),
+          taxId: String(data.taxId ?? '9999999999999'),
+          email: String(data.email ?? ''),
+          phone: String(data.phone ?? ''),
+          city: String(data.city ?? ''),
+          address: String(data.address ?? ''),
+          reference: String(data.reference ?? ''),
+          giftNote: String(data.giftNote ?? ''),
+          paymentMethod:
+            data.paymentMethod === 'tarjeta' ||
+            data.paymentMethod === 'contraentrega'
+              ? data.paymentMethod
+              : 'transferencia',
+          transferReceiptUrl: String(data.transferReceiptUrl ?? ''),
+          trafficSource: VALID_TRAFFIC_SOURCES.has(data.trafficSource)
+            ? (data.trafficSource as TrafficSource)
+            : 'Directo',
+          couponCode: String(data.couponCode ?? ''),
+          subtotal: Number(data.subtotal ?? 0),
+          discountAmount: Number(data.discountAmount ?? 0),
+          shippingCost: Number(data.shippingCost ?? 0),
+          total: Number(data.total ?? 0),
+          items: Array.isArray(data.items) ? data.items : [],
+          createdAt: timestampToIso(data.createdAt),
+          updatedAt: timestampToIso(data.updatedAt),
+        };
+      });
+      onOrders(mapped);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'orders');
+    }
+  );
+}
+
+export async function syncProductsBatchToCloud(
+  products: Product[]
+): Promise<void> {
+  try {
+    const chunkSize = 200;
+    for (let i = 0; i < products.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      const slice = products.slice(i, i + chunkSize);
+      slice.forEach((p, idx) => {
+        const payload = sanitizeProductPayload(p, i + idx);
+        batch.set(doc(db, 'products', payload.id), payload);
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'products');
   }
 }
 

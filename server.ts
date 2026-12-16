@@ -182,6 +182,38 @@ ${catalogLines}`;
     }
   });
 
+  app.post('/api/ai/ceo', async (req, res) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.json({ fallback: true });
+      return;
+    }
+
+    try {
+      const {
+        prompt = '',
+        storeName = 'Babysolecito',
+        productsCount = 0,
+        ordersCount = 0,
+      } = req.body ?? {};
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `Eres el copiloto ejecutivo de ${storeName} (boutique de ropa orgánica para bebés, ${productsCount} prendas activas, ${ordersCount} pedidos registrados). Responde de forma concisa y accionable en español (máximo 3 frases) a la consulta del dueño: "${prompt}"`,
+      });
+
+      const text = response.text?.trim();
+      if (!text) {
+        res.json({ fallback: true });
+        return;
+      }
+
+      res.json({ text, fallback: false });
+    } catch {
+      res.json({ fallback: true });
+    }
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

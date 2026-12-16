@@ -237,6 +237,54 @@ export function getSizeStock(product: Product, size: BabySize): number {
   return 6;
 }
 
+export function isProductSoldOut(product: Product): boolean {
+  if (product.soldOut === true) return true;
+  if (!product.sizes || product.sizes.length === 0) return true;
+  return product.sizes.every((s) => getSizeStock(product, s) <= 0);
+}
+
+export function sortProductsByPriority(products: Product[]): Product[] {
+  return products
+    .map((p, idx) => ({ p, idx }))
+    .sort((a, b) => {
+      const featA = a.p.featured === true ? 0 : 1;
+      const featB = b.p.featured === true ? 0 : 1;
+      if (featA !== featB) return featA - featB;
+      return a.idx - b.idx;
+    })
+    .map(({ p }) => p);
+}
+
+const LEGACY_DEFAULT_HEAD = [
+  'vestido-tul-festivo',
+  'enterito-henley-miel',
+  'conjunto-rayas-salvia',
+  'vestido-crema-flores',
+];
+
+export function upgradeLegacyDefaultOrder(
+  products: Product[],
+  defaultProducts: Product[]
+): { products: Product[]; upgraded: boolean } {
+  if (products.length < LEGACY_DEFAULT_HEAD.length) {
+    return { products, upgraded: false };
+  }
+  const matchesLegacyHead = LEGACY_DEFAULT_HEAD.every(
+    (id, index) => products[index]?.id === id
+  );
+  if (!matchesLegacyHead) {
+    return { products, upgraded: false };
+  }
+
+  const defaultRank = new Map(defaultProducts.map((p, idx) => [p.id, idx]));
+  const upgradedList = [...products].sort((a, b) => {
+    const rankA = defaultRank.has(a.id) ? defaultRank.get(a.id)! : -1;
+    const rankB = defaultRank.has(b.id) ? defaultRank.get(b.id)! : -1;
+    return rankA - rankB;
+  });
+  return { products: upgradedList, upgraded: true };
+}
+
 export function validateCouponCode(
   rawCode: string,
   coupons: PromoCoupon[]
@@ -609,6 +657,9 @@ export function parseBackupJson(raw: string): StoreSnapshot | null {
           garmentPattern: VALID_GARMENT_PATTERNS.has(p.garmentPattern)
             ? p.garmentPattern
             : 'liso',
+          active: p.active !== false,
+          soldOut: Boolean(p.soldOut),
+          featured: Boolean(p.featured),
         };
       });
 
@@ -688,6 +739,10 @@ export function parseBackupJson(raw: string): StoreSnapshot | null {
         coupons: cleanCoupons,
         socialLinks: cleanSocialLinks,
         adminPin: String(cfg.adminPin ?? '2026'),
+        monthlyGoal:
+          typeof cfg.monthlyGoal === 'number' && cfg.monthlyGoal >= 0
+            ? cfg.monthlyGoal
+            : 2500,
       },
       products: cleanProducts,
       updatedAt: String(parsed.updatedAt ?? new Date().toISOString()),

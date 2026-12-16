@@ -85,6 +85,10 @@
           "type": "array",
           "description": "Lista acotada (máx 15) de cupones promocionales activos."
         },
+        "monthlyGoal": {
+          "type": "number",
+          "description": "Meta mensual de ingresos en USD editable por el CEO."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -227,6 +231,18 @@
           "type": "number",
           "description": "Orden de aparición en el catálogo."
         },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si la prenda está publicada y visible en la tienda."
+        },
+        "soldOut": {
+          "type": "boolean",
+          "description": "Indica si la prenda está marcada como agotada temporalmente."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Indica si la prenda se destaca al inicio del catálogo."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -335,6 +351,11 @@
           "type": "string",
           "maxLength": 350000,
           "description": "Captura comprimida del comprobante de transferencia bancaria."
+        },
+        "trafficSource": {
+          "type": "string",
+          "enum": ["TikTok", "Instagram", "WhatsApp", "Directo"],
+          "description": "Fuente de tráfico de origen del pedido."
         },
         "couponCode": {
           "type": "string",

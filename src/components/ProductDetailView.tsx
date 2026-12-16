@@ -19,6 +19,7 @@ import {
   getEffectivePricing,
   getProductColorChoices,
   getSizeStock,
+  isProductSoldOut,
 } from '../utils/commerce';
 import { GarmentImagePreview } from './GarmentImagePreview';
 
@@ -89,10 +90,12 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const baseHex = activeColor?.hex ?? '#F5EFE2';
 
   const pricing = getEffectivePricing(product);
-  const activeStock = getSizeStock(product, selectedSize);
+  const soldOut = isProductSoldOut(product);
+  const activeStock = soldOut ? 0 : getSizeStock(product, selectedSize);
+  const canAdd = !soldOut && activeStock > 0;
 
   const handleAdd = () => {
-    if (activeStock <= 0) return;
+    if (!canAdd) return;
     onAddToCart(product, selectedSize, {
       name: activeColor.name,
       hex: activeColor.hex,
@@ -230,6 +233,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 <Star className="w-3.5 h-3.5 fill-[#B88B4E] text-[#B88B4E]" aria-hidden="true" />
                 <span>4.9 · Algodón certificado · Envío asegurado</span>
               </p>
+
+              {soldOut && (
+                <div
+                  data-testid="pdp-soldout-notice"
+                  className="mt-2 rounded-xl bg-[#FDF0ED] border border-[#9E3F35]/20 px-4 py-3 text-xs text-[#9E3F35] font-medium"
+                >
+                  Prenda agotada temporalmente · Puedes consultarnos disponibilidad o reposición por WhatsApp.
+                </div>
+              )}
             </div>
 
             {/* Color Único Disponible */}
@@ -267,8 +279,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
               <div className="grid grid-cols-4 gap-2.5">
                 {PDP_SIZE_GRID.map((sz) => {
-                  const stock = getSizeStock(product, sz);
-                  const available = stock > 0;
+                  const stock = soldOut ? 0 : getSizeStock(product, sz);
+                  const available = !soldOut && stock > 0;
                   const selected = selectedSize === sz;
                   return (
                     <button
@@ -278,7 +290,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                       onClick={() => setSelectedSize(sz)}
                       data-testid={`pdp-size-${sz}`}
                       className={`py-3 rounded-xl text-xs font-medium border transition-colors ${
-                        selected
+                        selected && available
                           ? 'bg-[#3B2D26] text-[#FBF8F3] border-[#3B2D26] cursor-pointer'
                           : available
                             ? 'bg-white text-[#3B2D26] border-[#3B2D26]/20 hover:border-[#3B2D26] cursor-pointer'
@@ -292,9 +304,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               </div>
 
               <p className="text-xs text-[#6E5C52]">
-                {activeStock > 0
-                  ? `Talla ${selectedSize} disponible para envío inmediato (${activeStock} unid.).`
-                  : 'Selecciona otra talla disponible.'}
+                {soldOut
+                  ? 'Esta prenda está agotada temporalmente.'
+                  : activeStock > 0
+                    ? `Talla ${selectedSize} disponible para envío inmediato (${activeStock} unid.).`
+                    : 'Selecciona otra talla disponible.'}
               </p>
             </div>
 
@@ -373,13 +387,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={activeStock <= 0}
+                disabled={!canAdd}
                 onClick={handleAdd}
                 data-testid="pdp-add-to-bag"
-                className="w-full sm:w-80 inline-flex items-center justify-center gap-2 rounded-full bg-[#3B2D26] px-6 py-3.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] disabled:opacity-45 transition-colors min-h-[48px] cursor-pointer"
+                className="w-full sm:w-80 inline-flex items-center justify-center gap-2 rounded-full bg-[#3B2D26] px-6 py-3.5 text-sm font-medium text-[#FBF8F3] hover:bg-[#4F3D34] disabled:opacity-45 disabled:cursor-not-allowed transition-colors min-h-[48px] cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-                <span>Añadir a la bolsa</span>
+                <span>{soldOut ? 'Agotado' : 'Añadir a la bolsa'}</span>
               </button>
             )}
           </div>

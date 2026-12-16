@@ -15,6 +15,7 @@ import {
   formatCurrency,
   getEffectivePricing,
   getProductColorChoices,
+  isProductSoldOut,
 } from '../utils/commerce';
 import { GarmentImagePreview } from './GarmentImagePreview';
 
@@ -466,6 +467,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
             const colorChoices = getProductColorChoices(product);
             const activeColor = colorChoices[0];
             const baseHex = activeColor?.hex ?? '#F5EFE2';
+            const soldOut = isProductSoldOut(product);
 
             return (
               <article
@@ -476,7 +478,11 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
               >
                 {/* Uniform 3:4 Image Frame */}
                 <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#F5EFE6] shadow-[0_2px_10px_rgba(30,23,19,0.04)] group-hover:shadow-[0_14px_30px_rgba(30,23,19,0.09)] transition-shadow duration-300">
-                  <div className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
+                  <div
+                    className={`w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
+                      soldOut ? 'opacity-75 grayscale-[18%]' : ''
+                    }`}
+                  >
                     <GarmentImagePreview
                       src={product.imageUrl}
                       alt={`${product.name} · ${activeColor.name}`}
@@ -486,6 +492,16 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
                       loading="lazy"
                     />
                   </div>
+
+                  {/* Top-Left Sold-Out Pill */}
+                  {soldOut && (
+                    <span
+                      data-testid={`sold-out-badge-${product.id}`}
+                      className="absolute top-3 left-3 rounded-full bg-[#1C1613]/88 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#FBF8F3] shadow-xs"
+                    >
+                      Agotado
+                    </span>
+                  )}
 
                   {/* Top-Right Heart Icon */}
                   <button
@@ -535,7 +551,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
                     )}
                   </div>
 
-                  {/* Single Color Indicator */}
+                  {/* Single Color Indicator + Sold-Out Status */}
                   <div className="flex items-center gap-2 pt-1">
                     <span
                       data-testid={`card-swatch-${product.id}-0`}
@@ -546,6 +562,11 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({
                     <span className="text-[11px] text-[#766257] truncate">
                       {activeColor.name}
                     </span>
+                    {soldOut && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9E3F35] shrink-0">
+                        · Agotado
+                      </span>
+                    )}
                   </div>
                 </div>
               </article>

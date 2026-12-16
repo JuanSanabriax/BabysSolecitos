@@ -12,9 +12,12 @@ import {
   getProductColorChoices,
   getSizeStock,
   inferColorName,
+  isProductSoldOut,
   normalizeHexColor,
   normalizeSocialUrl,
   parseBackupJson,
+  sortProductsByPriority,
+  upgradeLegacyDefaultOrder,
   validateCouponCode,
   validateProductInput,
   verifyAdminPin,
@@ -26,7 +29,7 @@ import {
   recommendSizeFromMessage,
 } from './aiAdvisor';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_CONFIG } from '../data/defaultStore';
-import type { OrderInvoice } from '../types';
+import type { OrderInvoice, Product } from '../types';
 
 test('default catalog preloads all 40 garment cutouts at $10 with gender and model metadata', () => {
   assert.equal(DEFAULT_PRODUCTS.length, 40);
@@ -337,4 +340,205 @@ test('local AI advisor and CEO optimizer answer sizes, shipping, catalog search,
   assert.ok(opt.suggestedCompareAtPrice > opt.suggestedPrice);
   assert.ok(opt.marginPercent > 40);
   assert.equal(opt.colorName, 'Crema');
+});
+
+import {
+  buildDraftProductFromPrompt,
+  buildRecentActivityFeed,
+  computeCityBreakdown,
+  computeDashboardMetrics,
+  computeTopSellingProducts,
+  computeTrafficSourcesBreakdown,
+  computeWeeklySalesSeries,
+  detectTrafficSource,
+  filterCeoInventoryCategory,
+  isProductLowStock,
+  restockProductSizes,
+} from './dashboardMetrics';
+import { generateLocalCeoCopilotReply } from './aiAdvisor';
+
+test('dashboard KPIs, traffic attribution, city breakdown, and restocking compute accurately', () => {
+  assert.equal(detectTrafficSource('?utm_source=tiktok', ''), 'TikTok');
+  assert.equal(detectTrafficSource('', 'https://l.instagram.com/'), 'Instagram');
+  assert.equal(detectTrafficSource('', 'https://wa.me/59399'), 'WhatsApp');
+  assert.equal(detectTrafficSource('', ''), 'Directo');
+
+  const lowProd = {
+    ...DEFAULT_PRODUCTS[0],
+    stockBySize: { '0-3M': 2, '3-6M': 4 },
+    active: true,
+  };
+  const pausedProd = {
+    ...DEFAULT_PRODUCTS[1],
+    active: false,
+  };
+  assert.equal(isProductLowStock(lowProd), true);
+  assert.equal(isProductLowStock(DEFAULT_PRODUCTS[2]), false);
+
+  const restocked = restockProductSizes(lowProd, 8);
+  assert.equal(isProductLowStock(restocked), false);
+  assert.equal(getSizeStock(restocked, '0-3M'), 8);
+
+  const baseOrder: OrderInvoice = {
+    id: 'o-1',
+    orderNumber: 'BS-2026-1001',
+    status: 'Pendiente',
+    billingType: 'consumidor-final',
+    customerName: 'Ana Lucía',
+    taxId: '9999999999999',
+    email: '',
+    phone: '',
+    city: 'Guayaquil',
+    address: 'Urdesa Norte',
+    reference: '',
+    giftNote: '',
+    paymentMethod: 'transferencia',
+    trafficSource: 'TikTok',
+    couponCode: '',
+    subtotal: 20,
+    discountAmount: 0,
+    shippingCost: 3.5,
+    total: 23.5,
+    items: [
+      {
+        productId: lowProd.id,
+        name: lowProd.name,
+        size: '0-3M',
+        colorName: 'Carmesí',
+        quantity: 2,
+        unitPrice: 10,
+        lineTotal: 20,
+        imageUrl: lowProd.imageUrl,
+      },
+    ],
+    createdAt: '2026-12-16T10:00:00Z',
+    updatedAt: '2026-12-16T10:00:00Z',
+  };
+
+  const cancelledOrder: OrderInvoice = {
+    ...baseOrder,
+    id: 'o-2',
+    orderNumber: 'BS-2026-1002',
+    status: 'Cancelado',
+    city: 'Quito',
+    trafficSource: 'Instagram',
+    total: 50,
+  };
+
+  const kpis = computeDashboardMetrics(
+    [lowProd, pausedProd, DEFAULT_PRODUCTS[2]],
+    [baseOrder, cancelledOrder],
+    2000,
+    10
+  );
+  assert.equal(kpis.totalRevenue, 23.5);
+  assert.equal(kpis.totalOrders, 2);
+  assert.equal(kpis.validOrdersCount, 1);
+  assert.equal(kpis.activeProductsCount, 2);
+  assert.equal(kpis.pausedProductsCount, 1);
+  assert.equal(kpis.pendingOrdersCount, 1);
+  assert.equal(kpis.avgTicket, 23.5);
+  assert.equal(kpis.conversionRate, 10);
+  assert.equal(kpis.lowStockProducts.length, 1);
+
+  const series = computeWeeklySalesSeries([baseOrder], new Date('2026-12-16T12:00:00Z'));
+  assert.equal(series.length, 7);
+  assert.equal(series[6].revenue, 23.5);
+
+  const topProducts = computeTopSellingProducts([lowProd, DEFAULT_PRODUCTS[2]], [baseOrder], 2);
+  assert.equal(topProducts[0].productId, lowProd.id);
+  assert.equal(topProducts[0].unitsSold, 2);
+
+  const traffic = computeTrafficSourcesBreakdown([baseOrder, cancelledOrder]);
+  assert.equal(traffic.find((t) => t.source === 'TikTok')?.count, 1);
+  assert.equal(traffic.find((t) => t.source === 'TikTok')?.sharePercent, 100);
+
+  const cities = computeCityBreakdown([baseOrder, cancelledOrder]);
+  assert.equal(cities.find((c) => c.city === 'Guayaquil')?.count, 1);
+
+  assert.equal(filterCeoInventoryCategory(DEFAULT_PRODUCTS[0], 'Conjuntos'), true);
+  const pajamaItem = DEFAULT_PRODUCTS.find((p) => p.garmentType === 'pijama')!;
+  const bodyItem = DEFAULT_PRODUCTS.find((p) => p.garmentType === 'enterito')!;
+  assert.equal(filterCeoInventoryCategory(pajamaItem, 'Pijamas'), true);
+  assert.equal(filterCeoInventoryCategory(bodyItem, 'Bodies'), true);
+
+  const stockActivity = buildRecentActivityFeed([baseOrder], [lowProd, pausedProd], 'Stock');
+  assert.ok(stockActivity.some((a) => a.kind === 'stock'));
+
+  const ceoRes = generateLocalCeoCopilotReply({
+    prompt: 'Crea un pijama crema de ositos para recién nacido a $14',
+    products: DEFAULT_PRODUCTS,
+    orders: [baseOrder],
+    config: DEFAULT_STORE_CONFIG,
+    draftProductBuilder: (p) => buildDraftProductFromPrompt(p),
+  });
+  assert.ok(ceoRes.draftProduct);
+  assert.equal(ceoRes.draftProduct?.garmentType, 'pijama');
+  assert.equal(ceoRes.draftProduct?.price, 14);
+});
+
+test('brand-first default catalog order puts top brands first and basics last, and soldOut/priority helpers work accurately', () => {
+  // First 10 items are flagship brands (Guess, Nike, Champion) & standout boutique
+  const topIds = DEFAULT_PRODUCTS.slice(0, 10).map((p) => p.id);
+  assert.equal(topIds[0], 'vestido-tul-festivo'); // GUESS
+  assert.ok(topIds.includes('conjunto-urbano-blanco-negro')); // Nike
+  assert.ok(topIds.includes('conjunto-gris-melange-sport')); // Nike
+  assert.ok(topIds.includes('conjunto-cielo-ribete-marino')); // Champion
+  assert.ok(topIds.includes('enterito-blanco-carmesi-diagonal')); // Champion
+
+  // Last items are solid minimalist basics
+  const bottomIds = DEFAULT_PRODUCTS.slice(-10).map((p) => p.id);
+  assert.ok(bottomIds.includes('enterito-crema-esencial'));
+  assert.ok(bottomIds.includes('abrigo-body-crema-puro'));
+  assert.ok(bottomIds.includes('enterito-marino-profundo'));
+
+  // Sold out via explicit flag OR all sizes 0
+  const flagSoldOut = { ...DEFAULT_PRODUCTS[0], soldOut: true };
+  assert.equal(isProductSoldOut(flagSoldOut), true);
+  assert.equal(filterCeoInventoryCategory(flagSoldOut, 'Agotadas'), true);
+
+  const zeroStock = {
+    ...DEFAULT_PRODUCTS[1],
+    sizes: ['0-3M', '3-6M'] as Product['sizes'],
+    stockBySize: { '0-3M': 0, '3-6M': 0 },
+  };
+  assert.equal(isProductSoldOut(zeroStock), true);
+  assert.equal(isProductSoldOut(DEFAULT_PRODUCTS[0]), false);
+
+  const restocked = restockProductSizes(flagSoldOut, 6);
+  assert.equal(isProductSoldOut(restocked), false);
+  assert.equal(restocked.soldOut, false);
+
+  // Featured sorting pins featured items first while preserving relative order
+  const featuredList = sortProductsByPriority([
+    DEFAULT_PRODUCTS[0],
+    DEFAULT_PRODUCTS[1],
+    { ...DEFAULT_PRODUCTS[30], featured: true },
+  ]);
+  assert.equal(featuredList[0].id, DEFAULT_PRODUCTS[30].id);
+  assert.equal(featuredList[1].id, DEFAULT_PRODUCTS[0].id);
+
+  // Legacy cloud/cache order upgrades automatically to brand-first order
+  const legacyMock = [
+    DEFAULT_PRODUCTS.find((p) => p.id === 'vestido-tul-festivo')!,
+    DEFAULT_PRODUCTS.find((p) => p.id === 'enterito-henley-miel')!,
+    DEFAULT_PRODUCTS.find((p) => p.id === 'conjunto-rayas-salvia')!,
+    DEFAULT_PRODUCTS.find((p) => p.id === 'vestido-crema-flores')!,
+    DEFAULT_PRODUCTS.find((p) => p.id === 'conjunto-urbano-blanco-negro')!,
+  ];
+  const upgraded = upgradeLegacyDefaultOrder(legacyMock, DEFAULT_PRODUCTS);
+  assert.equal(upgraded.upgraded, true);
+  assert.equal(upgraded.products[0].id, 'vestido-tul-festivo');
+  assert.equal(upgraded.products[1].id, 'conjunto-urbano-blanco-negro');
+
+  // Already custom-ordered catalog is untouched
+  const customOrder = [
+    DEFAULT_PRODUCTS[10],
+    DEFAULT_PRODUCTS[0],
+    DEFAULT_PRODUCTS[1],
+    DEFAULT_PRODUCTS[2],
+  ];
+  const kept = upgradeLegacyDefaultOrder(customOrder, DEFAULT_PRODUCTS);
+  assert.equal(kept.upgraded, false);
+  assert.equal(kept.products[0].id, DEFAULT_PRODUCTS[10].id);
 });

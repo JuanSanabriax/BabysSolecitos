@@ -6,7 +6,12 @@ import type {
   StoreConfig,
 } from '../types';
 import { getCollectionById } from '../data/collections';
-import { formatCurrency, getEffectivePricing, inferColorName } from './commerce';
+import {
+  formatCurrency,
+  getEffectivePricing,
+  inferColorName,
+  isProductSoldOut,
+} from './commerce';
 
 export function recommendSizeFromMessage(message: string): string | null {
   const lower = message.toLowerCase();
@@ -70,6 +75,7 @@ function searchCatalogMatches(userMessage: string, products: Product[]): Product
   if (keywords.length === 0) return [];
 
   const scored = products
+    .filter((p) => !isProductSoldOut(p))
     .map((p) => {
       const haystack = `${p.name} ${p.garmentType} ${p.gender} ${p.fabricDetail} ${p.description} ${inferColorName(p.garmentColor, p.colorName)}`
         .toLowerCase()
@@ -97,7 +103,7 @@ export function generateLocalAdvisorReply(
 
   if (size) {
     const matching = products
-      .filter((p) => p.sizes.includes(size as BabySize))
+      .filter((p) => !isProductSoldOut(p) && p.sizes.includes(size as BabySize))
       .slice(0, 2);
     const names =
       matching.length > 0
@@ -234,5 +240,68 @@ export function generateLocalProductOptimization(params: {
     marginPercent,
     recommendedSizes,
     stockBySize,
+  };
+}
+
+export interface CeoCopilotResponse {
+  text: string;
+  draftProduct?: Product;
+}
+
+export function generateLocalCeoCopilotReply(params: {
+  prompt: string;
+  products: Product[];
+  orders: Array<{
+    total: number;
+    status: string;
+    city: string;
+    orderNumber: string;
+  }>;
+  config: StoreConfig;
+  draftProductBuilder: (prompt: string) => Product;
+}): CeoCopilotResponse {
+  const lower = params.prompt.toLowerCase();
+
+  if (
+    /crea|crear|agrega|agregar|añad|nueva\s*prenda|nuevo\s*(body|enterito|pijama|conjunto|vestido|abrigo)/.test(
+      lower
+    )
+  ) {
+    const draft = params.draftProductBuilder(params.prompt);
+    return {
+      text: `Preparé la ficha orgánica de "${draft.name}" (${draft.colorName}, $${draft.price.toFixed(2)}) con descripción boutique y stock inicial por talla. Haz clic en "Publicar prenda en catálogo" para añadirla al instante.`,
+      draftProduct: draft,
+    };
+  }
+
+  if (/promo|campaña|descuento|tiktok|instagram|redes|copy|anuncio/.test(lower)) {
+    const activeCoupon = (params.config.coupons ?? []).find((c) => c.active);
+    const couponLine = activeCoupon
+      ? `Usa el código ${activeCoupon.code} (${activeCoupon.discountPercent}% OFF)`
+      : 'Envío asegurado en 24-48h a todo el país';
+    const topItem = params.products[0];
+    return {
+      text: `Idea de campaña para ${params.config.storeName}: "Suavidad orgánica desde el primer abrazo. ${topItem ? `Descubre ${topItem.name} por ${formatCurrency(topItem.price)}. ` : ''}${couponLine}. Pide directo en nuestra tienda y recibe factura al instante."`,
+    };
+  }
+
+  if (/stock|inventar|reabast|agot|bajo/.test(lower)) {
+    const lowCount = params.products.filter((p) =>
+      p.sizes.some((s) => (p.stockBySize?.[s] ?? 6) < 5)
+    ).length;
+    return {
+      text:
+        lowCount > 0
+          ? `Detecté ${lowCount} prenda${lowCount === 1 ? '' : 's'} con menos de 5 unidades en alguna talla. Te recomiendo entrar a Prendas y Stock y usar "Reabastecer todo" para asegurar disponibilidad en 0-3M y 3-6M.`
+          : `Tu inventario luce saludable: todas tus ${params.products.length} prendas tienen al menos 5 unidades por talla.`,
+    };
+  }
+
+  const validOrders = params.orders.filter((o) => o.status !== 'Cancelado');
+  const revenue = validOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+  const pending = params.orders.filter((o) => o.status === 'Pendiente').length;
+
+  return {
+    text: `Resumen ejecutivo de ${params.config.storeName}: acumulas ${formatCurrency(revenue)} en ${validOrders.length} pedido${validOrders.length === 1 ? '' : 's'} válidos${pending > 0 ? ` (${pending} pendiente${pending === 1 ? '' : 's'} por confirmar)` : ''}. Puedo redactar descripciones de prendas, ideas de campaña para TikTok/Instagram o crear una prenda nueva si me dices el modelo y precio.`,
   };
 }
